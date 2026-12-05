@@ -11,7 +11,7 @@ class Db {
   static Future<Database> _open() async {
     return openDatabase(
       await path,
-      version: 5,
+      version: 6,
       onUpgrade: (d, oldV, newV) async {
         // Every step is safe to run twice (columns are only added when missing, tables use IF NOT EXISTS).
         if (oldV < 2) {
@@ -31,10 +31,16 @@ class Db {
           await _addCol(d, 'sales', 'fiscal_no', "TEXT DEFAULT ''");
           await _addCol(d, 'sales', 'verify_url', "TEXT DEFAULT ''");
         }
+        if (oldV < 6) {
+          await _addCol(d, 'sale_items', 'list_price', 'REAL DEFAULT 0');
+          await _addCol(d, 'sale_items', 'promo', "TEXT DEFAULT ''");
+          await _v6(d);
+        }
         if (oldV < 5) {
           await _addCol(d, 'equity_ledger', 'ref_type', "TEXT DEFAULT ''");
           await _addCol(d, 'equity_ledger', 'ref_id', 'INTEGER DEFAULT 0');
           await _v5(d);
+        await _v6(d);
         }
       },
       onConfigure: (d) async => d.execute('PRAGMA foreign_keys = ON'),
@@ -58,7 +64,8 @@ class Db {
         await d.execute('CREATE INDEX idx_sales_status ON sales(upload_status)');
         await d.execute('''CREATE TABLE sale_items(
           id INTEGER PRIMARY KEY AUTOINCREMENT, sale_id INTEGER NOT NULL REFERENCES sales(id) ON DELETE CASCADE,
-          product_id INTEGER, name TEXT, sku TEXT, qty REAL, unit_price REAL, amount REAL, cost REAL, tax_code TEXT)''');
+          product_id INTEGER, name TEXT, sku TEXT, qty REAL, unit_price REAL, amount REAL, cost REAL, tax_code TEXT,
+          list_price REAL DEFAULT 0, promo TEXT DEFAULT '')''');
         await d.execute('''CREATE TABLE sale_vat(
           id INTEGER PRIMARY KEY AUTOINCREMENT, sale_id INTEGER NOT NULL REFERENCES sales(id) ON DELETE CASCADE,
           tax_code TEXT, net REAL, vat REAL, gross REAL)''');
@@ -119,5 +126,16 @@ class Db {
     final cols = await d.rawQuery('PRAGMA table_info($table)');
     if (cols.any((c) => c['name'] == col)) return;
     await d.execute('ALTER TABLE $table ADD COLUMN $col $ddl');
+  }
+
+  /// v6: extra barcodes (cartons, PLU), batches/expiry, promotions, price lists.
+  static Future<void> _v6(DatabaseExecutor d) async {
+    await d.execute("CREATE TABLE IF NOT EXISTS product_barcodes(barcode TEXT PRIMARY KEY, product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE, pack_qty REAL DEFAULT 1, kind TEXT DEFAULT 'ean', label TEXT DEFAULT '')");
+    await d.execute('CREATE INDEX IF NOT EXISTS idx_pb_product ON product_barcodes(product_id)');
+    await d.execute("CREATE TABLE IF NOT EXISTS batches(id INTEGER PRIMARY KEY AUTOINCREMENT, product_id INTEGER NOT NULL REFERENCES products(id), batch_no TEXT DEFAULT '', expiry TEXT DEFAULT '', qty_received REAL, qty_remaining REAL, cost REAL DEFAULT 0, received_at TEXT)");
+    await d.execute('CREATE INDEX IF NOT EXISTS idx_batches_product ON batches(product_id)');
+    await d.execute("CREATE TABLE IF NOT EXISTS promotions(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, product_id INTEGER, category TEXT DEFAULT '', kind TEXT DEFAULT 'percent', value REAL, min_qty REAL DEFAULT 1, start_date TEXT DEFAULT '', end_date TEXT DEFAULT '', active INTEGER DEFAULT 1)");
+    await d.execute('CREATE TABLE IF NOT EXISTS price_lists(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE)');
+    await d.execute('CREATE TABLE IF NOT EXISTS product_prices(price_list_id INTEGER NOT NULL REFERENCES price_lists(id) ON DELETE CASCADE, product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE, price REAL NOT NULL, PRIMARY KEY(price_list_id, product_id))');
   }
 }

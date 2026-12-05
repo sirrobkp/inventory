@@ -90,7 +90,7 @@ class Header extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = context.watch<AppState>();
-    final alerts = s.lowStockCount + s.dash.pendingCount;
+    final alerts = s.lowStockCount + s.dash.pendingCount + s.expiringCount;
     final hour = DateTime.now().hour;
     final greet = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
     final wide = isWide(context);
@@ -114,6 +114,7 @@ class Header extends StatelessWidget {
   void _alerts(BuildContext context, AppState s) {
     final lines = <String>[
       if (s.lowStockCount > 0) '${s.lowStockCount} product(s) at or below reorder level',
+      if (s.expiringCount > 0) '${s.expiringCount} batch(es) expiring within 30 days or already expired (Stock > Tools > Expiry)',
       if (s.dash.pendingCount > 0) '${s.dash.pendingCount} fiscal receipt(s) not yet confirmed by TRA',
       if (!s.registered) 'VFD is not registered - sales are NON-FISCAL until you register in TRA > Setup',
     ];
@@ -317,3 +318,6 @@ Future<T?> _bottomSheet<T>(BuildContext context, Widget child) => showModalBotto
 void toast(BuildContext c, String msg) => ScaffoldMessenger.of(c)
   ..hideCurrentSnackBar()
   ..showSnackBar(SnackBar(content: Text(msg)));
+
+Future<DateTime?> pickDate(BuildContext c, DateTime? initial, {DateTime? first, DateTime? last}) =>
+    showDatePicker(context: c, initialDate: initial ?? DateTime.now(), firstDate: first ?? DateTime(2000), lastDate: last ?? DateTime(2100));

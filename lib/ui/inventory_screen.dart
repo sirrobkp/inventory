@@ -5,7 +5,10 @@ import '../data/app_state.dart';
 import '../data/models.dart';
 import '../data/tax.dart';
 import '../data/platform_info.dart';
+import 'barcodes_sheet.dart';
+import 'labels_screen.dart';
 import 'responsive.dart';
+import 'stock_tools_screen.dart';
 import 'scanner_screen.dart';
 import 'icons.dart';
 import 'theme.dart';
@@ -97,7 +100,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
               ),
             );
     return ListView(padding: EdgeInsets.only(bottom: bottomPad(context)), children: [
-      Header(title: 'Inventory', subtitle: '${s.products.length} products'),
+      Header(title: 'Inventory', subtitle: '${s.products.length} products', actions: [IconBtn(Ic.tune, onTap: () => Navigator.push(context, pageRoute(const StockToolsScreen())))]),
       Padding(
         padding: EdgeInsets.symmetric(horizontal: hPad(context)),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -258,6 +261,14 @@ class _ProductActions extends StatelessWidget {
         Expanded(child: _Stat('Avg cost', money(p.cost))),
       ]),
       const SizedBox(height: 16),
+      action(Ic.scan, 'Barcodes, packs & scale PLU', () {
+        Navigator.pop(context);
+        showSheet(context, BarcodesSheet(product: p));
+      }),
+      action(Ic.printer, 'Print barcode label', () {
+        Navigator.pop(context);
+        Navigator.push(context, pageRoute(LabelsScreen(initialProductId: p.id)));
+      }),
       action(Ic.packagePlus, 'Receive stock (purchase)', () {
         Navigator.pop(context);
         showSheet(context, _StockSheet(p, receive: true));
@@ -309,6 +320,8 @@ class _StockSheetState extends State<_StockSheet> {
   final tin = TextEditingController();
   final invoice = TextEditingController();
   final efd = TextEditingController();
+  final batchNo = TextEditingController();
+  DateTime? expiry;
   String reason = 'Stock count correction';
   bool paid = true;
 
@@ -319,7 +332,7 @@ class _StockSheetState extends State<_StockSheet> {
     if (widget.receive) {
       final c = double.tryParse(cost.text.replaceAll(',', ''));
       if (q < 0 || c == null || c < 0) return toast(context, 'Enter quantity and unit cost (excl. VAT)');
-      await s.receiveStock(widget.p, qty: q, unitCost: c, supplier: supplier.text.trim(), supplierTin: tin.text.trim(), invoiceNo: invoice.text.trim(), efdReceipt: efd.text.trim(), paid: paid);
+      await s.receiveStock(widget.p, qty: q, unitCost: c, supplier: supplier.text.trim(), supplierTin: tin.text.trim(), invoiceNo: invoice.text.trim(), efdReceipt: efd.text.trim(), paid: paid, batchNo: batchNo.text.trim(), expiry: expiry);
     } else {
       await s.adjustStock(widget.p, q, reason);
     }
@@ -339,6 +352,11 @@ class _StockSheetState extends State<_StockSheet> {
         f(supplier, 'Supplier'),
         Row(children: [Expanded(child: f(tin, 'Supplier TIN')), const SizedBox(width: 10), Expanded(child: f(invoice, 'Invoice no.'))]),
         f(efd, 'Supplier EFD verification code', hint: 'TRA only accepts input VAT with this'),
+        Row(children: [
+          Expanded(child: f(batchNo, 'Batch no. (optional)')),
+          const SizedBox(width: 10),
+          Expanded(child: GestureDetector(onTap: () async { final d = await pickDate(context, expiry, first: DateTime.now().subtract(const Duration(days: 365))); if (d != null) setState(() => expiry = d); }, child: Padding(padding: const EdgeInsets.only(bottom: 12), child: Glass(radius: 16, padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 16), child: Text(expiry == null ? 'Expiry: none' : 'Exp ${expiry!.year}-${expiry!.month.toString().padLeft(2, '0')}-${expiry!.day.toString().padLeft(2, '0')}', style: t(12)))))),
+        ]),
         SwitchListTile(contentPadding: EdgeInsets.zero, title: Text('Already paid to supplier', style: t(13)), subtitle: Text(paid ? 'Cash goes out now' : 'Recorded as trade payable until you add a payment entry', style: t(10, w: FontWeight.w500, c: K.muted)), value: paid, onChanged: (v) => setState(() => paid = v)),
         Text('Input VAT is computed from this product\'s VAT class and feeds the VAT return.', style: t(10, w: FontWeight.w500, c: K.dim)),
       ] else

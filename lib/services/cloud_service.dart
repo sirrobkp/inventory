@@ -33,9 +33,10 @@ service cloud.firestore {
 
   // Parents first. Deleted in reverse order, inserted in this order.
   static const _tables = [
-    'settings', 'products', 'employees', 'sales', 'purchases', 'assets', 'expenses', 'z_reports', 'equity_ledger',
+    'settings', 'products', 'price_lists', 'product_barcodes', 'batches', 'promotions', 'product_prices', 'employees', 'sales', 'purchases', 'assets', 'expenses', 'z_reports', 'equity_ledger',
     'stock_movements', 'sale_items', 'sale_vat', 'payroll', 'sale_returns', 'sale_return_items', 'return_vat', 'purchase_returns',
   ];
+  static const _optional = {'price_lists', 'product_barcodes', 'batches', 'promotions', 'product_prices'}; // added in later versions
   static const _chunk = 250000; // characters per Firestore document (limit is ~1 MiB)
 
   void forgetLogin() {
@@ -221,6 +222,10 @@ service cloud.firestore {
     final data = <String, List<Map<String, Object?>>>{};
     for (final t in _tables) {
       final p = parts[t];
+      if (p == null && _optional.contains(t)) {
+        data[t] = [];
+        continue;
+      }
       if (p == null) throw StateError('Backup is incomplete (missing $t) - restore cancelled, nothing was changed');
       p.sort((a, b) => a.key.compareTo(b.key));
       final rows = jsonDecode(p.map((e) => e.value).join()) as List;

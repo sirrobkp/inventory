@@ -28,10 +28,10 @@ class PosScreen extends StatelessWidget {
           continuous: true,
           title: 'Scan items',
           onCode: (code) async {
-            final p = await s.repo.findByCode(code);
-            if (p == null) return 'Unknown code $code';
-            final err = s.addToCart(p);
-            return err ?? 'Added: ${p.name}  (${s.cart.fold<double>(0, (a, l) => a + l.qty).toStringAsFixed(0)} items)';
+            final r = await s.scanCode(code);
+            final err = s.addScan(r);
+            if (err != null) return err;
+            return 'Added: ${r.product!.name}${r.note.isEmpty ? '' : ' (${r.note})'}  (${s.cart.length} lines)';
           },
         ),
       ),
@@ -41,16 +41,16 @@ class PosScreen extends StatelessWidget {
   /// External scanner: add the scanned product straight to the cart.
   Future<void> _onExternalScan(BuildContext context, String code) async {
     final s = context.read<AppState>();
-    final p = await s.repo.findByCode(code);
+    final r = await s.scanCode(code);
     if (!context.mounted) return;
-    if (p == null) {
+    final err = s.addScan(r);
+    if (err != null) {
       HapticFeedback.heavyImpact();
-      return toast(context, 'Unknown barcode $code');
+      return toast(context, err);
     }
-    final err = s.addToCart(p);
     HapticFeedback.lightImpact();
     SystemSound.play(SystemSoundType.click);
-    toast(context, err ?? 'Added: ${p.name}');
+    toast(context, 'Added: ${r.product!.name}${r.note.isEmpty ? '' : ' (${r.note})'}');
   }
 
   void _catalogue(BuildContext context) => showSheet(context, const _Catalogue());
@@ -90,6 +90,22 @@ class PosScreen extends StatelessWidget {
           ),
     ];
     final cartList = <Widget>[
+      if (s.priceLists.isNotEmpty) ...[
+        Row(children: [
+          Text('PRICE LIST', style: t(10, w: FontWeight.w800, c: K.muted, ls: 1.6)),
+          const SizedBox(width: 10),
+          Expanded(
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(children: [
+                Chip2('Retail', selected: s.priceListId == 0, onTap: () => s.setPriceList(0)),
+                for (final l in s.priceLists) Padding(padding: const EdgeInsets.only(left: 8), child: Chip2(l.name, selected: s.priceListId == l.id, onTap: () => s.setPriceList(l.id))),
+              ]),
+            ),
+          ),
+        ]),
+        const SizedBox(height: 12),
+      ],
           Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
             Text('Current order', style: t(14, w: FontWeight.w800)),
             Row(children: [
@@ -108,7 +124,7 @@ class PosScreen extends StatelessWidget {
                 child: Row(children: [
                   Avatar(l.product),
                   const SizedBox(width: 12),
-                  Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(l.product.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: t(12)), const SizedBox(height: 6), Text(money(l.product.price), style: t(11, w: FontWeight.w800, c: K.lime))])),
+                  Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(l.product.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: t(12)), const SizedBox(height: 6), Text(l.promo.isEmpty ? money(l.unitPrice) : '${money(l.unitPrice)}  -  ${l.promo}', style: t(11, w: FontWeight.w800, c: K.lime))])),
                   _Step(Ic.minus, () => s.changeQty(l, -1)),
                   SizedBox(width: 30, child: Center(child: Text(fmtQty(l.qty), style: mono(12, w: FontWeight.w700)))),
                   _Step(Ic.plus, () {
@@ -204,9 +220,9 @@ class _CatalogueState extends State<_Catalogue> {
         onChanged: (v) => setState(() => q = v),
         onSubmitted: (v) async {
           // a hardware barcode scanner "types" the code then presses Enter
-          final p = await s.repo.findByCode(v.trim());
-          if (p != null) {
-            final e = s.addToCart(p);
+          final r = await s.scanCode(v.trim());
+          if (r.error == null) {
+            final e = s.addScan(r);
             if (e != null && context.mounted) toast(context, e);
             setState(() => q = '');
           }
@@ -377,12 +393,12 @@ class _CatalogPaneState extends State<_CatalogPane> {
   Future<void> _submit(AppState s, String v) async {
     final code = v.trim();
     if (code.isNotEmpty) {
-      final p = await s.repo.findByCode(code);
+      final r = await s.scanCode(code);
       if (!mounted) return;
-      if (p != null) {
-        final e = s.addToCart(p);
+      if (r.error == null) {
+        final e = s.addScan(r);
         HapticFeedback.lightImpact();
-        toast(context, e ?? 'Added: ${p.name}');
+        toast(context, e ?? 'Added: ${r.product!.name}${r.note.isEmpty ? '' : ' (${r.note})'}');
         _q.clear();
         setState(() {});
       }

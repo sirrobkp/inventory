@@ -61,17 +61,23 @@ class Product {
 }
 
 class CartLine {
-  CartLine(this.product, this.qty);
+  CartLine(this.product, this.qty)
+      : unitPrice = product.price,
+        listPrice = product.price,
+        promo = '';
   final Product product;
   double qty;
-  double get amount => (product.price * qty * 100).roundToDouble() / 100;
+  double unitPrice; // after price list + promotions (recomputed by the cart)
+  double listPrice;
+  String promo; // name of the promotion applied, or ''
+  double get amount => (unitPrice * qty * 100).roundToDouble() / 100;
 }
 
 class SaleItem {
-  SaleItem({this.id, required this.productId, required this.name, required this.sku, required this.qty, required this.unitPrice, required this.amount, required this.cost, required this.taxCode});
+  SaleItem({this.id, required this.productId, required this.name, required this.sku, required this.qty, required this.unitPrice, required this.amount, required this.cost, required this.taxCode, this.promo = '', this.listPrice = 0});
   final int? id, productId;
-  final String name, sku, taxCode;
-  final double qty, unitPrice, amount, cost;
+  final String name, sku, taxCode, promo;
+  final double qty, unitPrice, amount, cost, listPrice;
   factory SaleItem.fromMap(Map<String, Object?> m) => SaleItem(
         id: m['id'] as int?,
         productId: m['product_id'] as int?,
@@ -82,6 +88,8 @@ class SaleItem {
         amount: _n(m['amount']),
         cost: _n(m['cost']),
         taxCode: (m['tax_code'] as String?) ?? 'A',
+        promo: (m['promo'] as String?) ?? '',
+        listPrice: _n(m['list_price']),
       );
 }
 
@@ -413,4 +421,58 @@ class CreditDoc {
   final double total, returned, paid;
   double get balance => total - returned - paid;
   bool get settled => balance < 0.5;
+}
+
+class Batch {
+  Batch({required this.id, required this.productId, required this.product, required this.batchNo, this.expiry, required this.received, required this.remaining, required this.cost});
+  final int id, productId;
+  final String product, batchNo;
+  final DateTime? expiry;
+  final double received, remaining, cost;
+  factory Batch.fromMap(Map<String, Object?> m) => Batch(
+        id: m['id'] as int,
+        productId: m['product_id'] as int,
+        product: (m['name'] as String?) ?? '',
+        batchNo: (m['batch_no'] as String?) ?? '',
+        expiry: ((m['expiry'] as String?) ?? '').isEmpty ? null : DateTime.tryParse(m['expiry'] as String),
+        received: _n(m['qty_received']),
+        remaining: _n(m['qty_remaining']),
+        cost: _n(m['cost']),
+      );
+  int? daysLeft(DateTime now) => expiry == null ? null : DateTime(expiry!.year, expiry!.month, expiry!.day).difference(DateTime(now.year, now.month, now.day)).inDays;
+}
+
+class PriceList {
+  PriceList(this.id, this.name);
+  final int id;
+  final String name;
+}
+
+/// Result of resolving a scanned code: a product and how many units the scan stands for
+/// (1 normally, N for a carton barcode, kg for a weighing-scale label), or an error.
+class ScanResult {
+  ScanResult.found(this.product, this.qty, {this.note = ''}) : error = null;
+  ScanResult.error(this.error)
+      : product = null,
+        qty = 0,
+        note = '';
+  final Product? product;
+  final double qty;
+  final String note;
+  final String? error;
+}
+
+/// One line of a goods-received note.
+class RecvLine {
+  RecvLine(this.product, this.qty, this.unitCost, {this.batchNo = '', this.expiry});
+  final Product product;
+  double qty, unitCost;
+  String batchNo;
+  DateTime? expiry;
+}
+
+class ImportResult {
+  ImportResult(this.created, this.updated, this.skipped, this.errors);
+  final int created, updated, skipped;
+  final List<String> errors;
 }

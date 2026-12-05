@@ -3,6 +3,9 @@ import 'package:sqflite/sqflite.dart';
 
 import 'db.dart';
 import 'fixed_assets.dart';
+import 'import_logic.dart';
+import 'promo.dart';
+import 'scan.dart';
 import 'models.dart';
 import 'tax.dart';
 
@@ -73,33 +76,49 @@ class Repo {
     });
   }
 
-  /// Receive stock from a supplier; records the purchase (input VAT) and updates weighted-average cost.
-  Future<void> receiveStock(Product p, {required double qty, required double unitCostExcl, required String supplier, required String supplierTin, required String invoiceNo, required String efdReceipt, required DateTime date, bool paid = true}) async {
+  /// Receive stock from a supplier; records the purchase (input VAT), updates weighted-average cost and (optionally) a batch with expiry.
+  Future<void> receiveStock(Product p, {required double qty, required double unitCostExcl, required String supplier, required String supplierTin, required String invoiceNo, required String efdReceipt, required DateTime date, bool paid = true, String batchNo = '', DateTime? expiry}) async {
+    final d = await _d;
+    await d.transaction((t) => _receiveTxn(t, p.id!, qty: qty, unitCostExcl: unitCostExcl, supplier: supplier, supplierTin: supplierTin, invoiceNo: invoiceNo, efdReceipt: efdReceipt, date: date, paid: paid, batchNo: batchNo, expiry: expiry));
+  }
+
+  /// Posts a whole goods-received note (many lines) in one transaction.
+  Future<void> receiveMany(List<RecvLine> lines, {required String supplier, required String supplierTin, required String invoiceNo, required String efdReceipt, required DateTime date, bool paid = true}) async {
     final d = await _d;
     await d.transaction((t) async {
-      final cur = Product.fromMap((await t.query('products', where: 'id=?', whereArgs: [p.id])).first);
-      final net = r2(qty * unitCostExcl);
-      final vat = r2(net * (taxRates[cur.taxCode] ?? 0));
-      final newCost = cur.stock <= 0 ? unitCostExcl : r2((cur.stock * cur.cost + qty * unitCostExcl) / (cur.stock + qty));
-      await t.rawUpdate('UPDATE products SET stock = stock + ?, cost = ?, updated_at=? WHERE id=?', [qty, newCost, DateTime.now().toIso8601String(), p.id]);
-      await t.insert('stock_movements', {'product_id': p.id, 'delta': qty, 'reason': 'Purchase $invoiceNo', 'ref': supplier, 'created_at': DateTime.now().toIso8601String(), 'kind': 'purchase', 'value': net});
-      await t.insert('purchases', {
-        'date': dayFmt.format(date),
-        'product_id': p.id,
-        'product_name': cur.name,
-        'qty': qty,
-        'unit_cost': unitCostExcl,
-        'net': net,
-        'vat': vat,
-        'gross': r2(net + vat),
-        'tax_code': cur.taxCode,
-        'supplier': supplier,
-        'supplier_tin': supplierTin,
-        'invoice_no': invoiceNo,
-        'efd_receipt': efdReceipt,
-        'paid': paid ? 1 : 0,
-      });
+      for (final l in lines) {
+        await _receiveTxn(t, l.product.id!, qty: l.qty, unitCostExcl: l.unitCost, supplier: supplier, supplierTin: supplierTin, invoiceNo: invoiceNo, efdReceipt: efdReceipt, date: date, paid: paid, batchNo: l.batchNo, expiry: l.expiry);
+      }
     });
+  }
+
+  Future<void> _receiveTxn(Transaction t, int productId, {required double qty, required double unitCostExcl, required String supplier, required String supplierTin, required String invoiceNo, required String efdReceipt, required DateTime date, required bool paid, String batchNo = '', DateTime? expiry}) async {
+    final cur = Product.fromMap((await t.query('products', where: 'id=?', whereArgs: [productId])).first);
+    final net = r2(qty * unitCostExcl);
+    final vat = r2(net * (taxRates[cur.taxCode] ?? 0));
+    final newCost = cur.stock <= 0 ? unitCostExcl : r2((cur.stock * cur.cost + qty * unitCostExcl) / (cur.stock + qty));
+    final now = DateTime.now().toIso8601String();
+    await t.rawUpdate('UPDATE products SET stock = stock + ?, cost = ?, updated_at=? WHERE id=?', [qty, newCost, now, productId]);
+    await t.insert('stock_movements', {'product_id': productId, 'delta': qty, 'reason': 'Purchase $invoiceNo', 'ref': supplier, 'created_at': now, 'kind': 'purchase', 'value': net});
+    await t.insert('purchases', {
+      'date': dayFmt.format(date),
+      'product_id': productId,
+      'product_name': cur.name,
+      'qty': qty,
+      'unit_cost': unitCostExcl,
+      'net': net,
+      'vat': vat,
+      'gross': r2(net + vat),
+      'tax_code': cur.taxCode,
+      'supplier': supplier,
+      'supplier_tin': supplierTin,
+      'invoice_no': invoiceNo,
+      'efd_receipt': efdReceipt,
+      'paid': paid ? 1 : 0,
+    });
+    if (batchNo.isNotEmpty || expiry != null) {
+      await t.insert('batches', {'product_id': productId, 'batch_no': batchNo, 'expiry': expiry == null ? '' : dayFmt.format(expiry), 'qty_received': qty, 'qty_remaining': qty, 'cost': unitCostExcl, 'received_at': now});
+    }
   }
 
   Future<void> addExpense({required DateTime date, required String category, required String description, required double gross, required double vat, String supplierTin = '', String ref = '', bool paid = true}) async {
@@ -136,13 +155,22 @@ class Repo {
 
   /// Atomically: validates stock, assigns fiscal counters (GC/DC), writes sale + items + VAT lines,
   /// decrements stock and queues the receipt for TRA upload. Returns the new sale id.
-  Future<int> createSale({required List<CartLine> lines, required String payment, required bool fiscal, bool supplierMode = false, String custName = '', String custId = '', String mobile = ''}) async {
+  Future<int> createSale({required List<CartLine> lines, required String payment, required bool fiscal, bool supplierMode = false, int priceListId = 0, String custName = '', String custId = '', String mobile = ''}) async {
     final d = await _d;
     return d.transaction<int>((t) async {
       final now = DateTime.now();
       final day = dayFmt.format(now);
       final classGross = <String, double>{};
       final products = <int, Product>{};
+      final promos = (await t.query('promotions', where: 'active=1')).map(Promo.fromMap).toList();
+      final listPrices = <int, double>{};
+      if (priceListId > 0) {
+        for (final pr in await t.query('product_prices', where: 'price_list_id=?', whereArgs: [priceListId])) {
+          listPrices[pr['product_id'] as int] = _g(pr['price']);
+        }
+      }
+      final choice = <int, PriceChoice>{};
+      final baseOf = <int, double>{};
       double cogs = 0, total = 0;
 
       for (final l in lines) {
@@ -151,7 +179,13 @@ class Repo {
         final p = Product.fromMap(r.first);
         if (p.stock < l.qty) throw StateError('Only ${fmtQty(p.stock)} ${p.unit} of ${p.name} in stock');
         products[p.id!] = p;
-        final amount = r2(p.price * l.qty);
+        final expired = _g((await t.rawQuery("SELECT COUNT(*) c FROM batches WHERE product_id=? AND qty_remaining>0 AND expiry<>'' AND expiry<?", [p.id, day])).first['c']);
+        if (expired > 0) throw StateError('${p.name} has expired stock - write it off first (Stock > Tools > Expiry)');
+        final base = listPrices[p.id] ?? p.price;
+        final pc = bestPrice(base: base, p: p, qty: l.qty, promos: promos, day: day);
+        baseOf[p.id!] = base;
+        choice[p.id!] = pc;
+        final amount = r2(pc.price * l.qty);
         classGross[p.taxCode] = (classGross[p.taxCode] ?? 0) + amount;
         total += amount;
         cogs += p.cost * l.qty;
@@ -206,11 +240,14 @@ class Repo {
           'name': p.name,
           'sku': p.sku,
           'qty': l.qty,
-          'unit_price': p.price,
-          'amount': r2(p.price * l.qty),
+          'unit_price': choice[p.id!]!.price,
+          'amount': r2(choice[p.id!]!.price * l.qty),
           'cost': p.cost,
           'tax_code': p.taxCode,
+          'list_price': baseOf[p.id!],
+          'promo': choice[p.id!]!.promo,
         });
+        await _consumeBatches(t, p.id!, l.qty);
         await t.rawUpdate('UPDATE products SET stock = stock - ?, updated_at=? WHERE id=?', [l.qty, now.toIso8601String(), p.id]);
         await t.insert('stock_movements', {'product_id': p.id, 'delta': -l.qty, 'reason': 'Sale', 'ref': fiscal ? '$gc' : 'NF-$saleId', 'created_at': now.toIso8601String(), 'kind': 'sale', 'value': -r2(l.qty * p.cost)});
       }
@@ -704,5 +741,272 @@ class Repo {
 
   Future<void> requeueReturn(int id) async {
     await (await _d).update('sale_returns', {'upload_status': 'queued'}, where: "id=? AND upload_status IN ('failed','manual')", whereArgs: [id]);
+  }
+
+  // ====================================================== barcodes, packs, scale labels
+  Future<int?> _codeOwner(DatabaseExecutor d, String code) async {
+    final a = await d.query('products', columns: ['id'], where: 'active=1 AND (barcode=? OR sku=?)', whereArgs: [code, code], limit: 1);
+    if (a.isNotEmpty) return a.first['id'] as int;
+    final b = await d.query('product_barcodes', columns: ['product_id'], where: 'barcode=?', whereArgs: [code], limit: 1);
+    return b.isEmpty ? null : b.first['product_id'] as int;
+  }
+
+  Future<List<Map<String, Object?>>> barcodesFor(int productId) async => (await _d).query('product_barcodes', where: 'product_id=?', whereArgs: [productId], orderBy: 'kind, barcode');
+
+  /// kind: 'ean' (another barcode, or a carton when packQty > 1), 'plu' (weighing-scale code), 'internal' (shop-made label code).
+  Future<void> addBarcode(int productId, String code, {double packQty = 1, String kind = 'ean', String label = ''}) async {
+    final d = await _d;
+    code = code.trim();
+    if (code.isEmpty) throw StateError('Enter the barcode');
+    if (packQty <= 0) throw StateError('Pack quantity must be more than 0');
+    if (kind == 'plu') {
+      final dup = await d.query('product_barcodes', where: "barcode=? AND kind='plu' AND product_id<>?", whereArgs: [code, productId]);
+      if (dup.isNotEmpty) throw StateError('That PLU is already used by another product');
+    } else {
+      final owner = await _codeOwner(d, code);
+      if (owner != null && owner != productId) {
+        final n = (await d.query('products', columns: ['name'], where: 'id=?', whereArgs: [owner])).first['name'];
+        throw StateError('That barcode already belongs to $n');
+      }
+    }
+    await d.insert('product_barcodes', {'barcode': code, 'product_id': productId, 'pack_qty': packQty, 'kind': kind, 'label': label}, conflictAlgorithm: ConflictAlgorithm.replace);
+  }
+
+  Future<void> deleteBarcode(String code) async {
+    await (await _d).delete('product_barcodes', where: 'barcode=?', whereArgs: [code]);
+  }
+
+  Future<Product?> _productById(DatabaseExecutor d, int id) async {
+    final r = await d.query('products', where: 'id=? AND active=1', whereArgs: [id], limit: 1);
+    return r.isEmpty ? null : Product.fromMap(r.first);
+  }
+
+  /// A scanned code -> product + quantity. Order: product barcode/SKU, extra/carton barcode, weighing-scale label.
+  Future<ScanResult> resolveScan(String raw, ScaleConfig scale) async {
+    final d = await _d;
+    final code = raw.trim();
+    final p = await findByCode(code);
+    if (p != null) return ScanResult.found(p, 1);
+    final b = await d.query('product_barcodes', where: "barcode=? AND kind<>'plu'", whereArgs: [code], limit: 1);
+    if (b.isNotEmpty) {
+      final prod = await _productById(d, b.first['product_id'] as int);
+      if (prod != null) {
+        final pack = _g(b.first['pack_qty']);
+        return ScanResult.found(prod, pack <= 0 ? 1 : pack, note: pack > 1 ? 'pack of ${fmtQty(pack)}' : '');
+      }
+    }
+    final sc = parseScaleLabel(code, scale);
+    if (sc != null) {
+      final m = await d.query('product_barcodes', where: "barcode=? AND kind='plu'", whereArgs: [sc.plu], limit: 1);
+      if (m.isEmpty) return ScanResult.error('Scale label for PLU ${sc.plu}, but no product has that PLU');
+      final prod = await _productById(d, m.first['product_id'] as int);
+      if (prod == null) return ScanResult.error('The product for PLU ${sc.plu} is archived');
+      final qty = scale.mode == 'weight' ? sc.value : (prod.price <= 0 ? 0.0 : sc.value / prod.price);
+      final rounded = (qty * 1000).round() / 1000;
+      if (rounded <= 0) return ScanResult.error('Scale label has zero weight/price');
+      return ScanResult.found(prod, rounded, note: scale.mode == 'weight' ? '${fmtQty(rounded)} ${prod.unit} from scale label' : 'price label');
+    }
+    return ScanResult.error('Unknown barcode $code');
+  }
+
+  /// Short shop-made code (Code 128) for items that have no barcode; assigned once and stored as a barcode.
+  Future<String> ensureInternalBarcode(int productId) async {
+    final d = await _d;
+    final p = Product.fromMap((await d.query('products', where: 'id=?', whereArgs: [productId])).first);
+    if (p.barcode.isNotEmpty) return p.barcode;
+    final existing = await d.query('product_barcodes', where: "product_id=? AND kind<>'plu'", whereArgs: [productId], orderBy: "CASE kind WHEN 'internal' THEN 0 ELSE 1 END", limit: 1);
+    if (existing.isNotEmpty) return existing.first['barcode'] as String;
+    while (true) {
+      final n = (int.tryParse(await getSetting('internal_seq') ?? '') ?? 0) + 1;
+      await setSetting('internal_seq', '$n');
+      final code = 'KB${n.toString().padLeft(6, '0')}';
+      if (await _codeOwner(d, code) == null) {
+        await d.insert('product_barcodes', {'barcode': code, 'product_id': productId, 'pack_qty': 1, 'kind': 'internal', 'label': 'Shop label'});
+        return code;
+      }
+    }
+  }
+
+  // ============================================================ promotions & price lists
+  Future<List<Promo>> promotions() async => (await (await _d).query('promotions', orderBy: 'active DESC, id DESC')).map(Promo.fromMap).toList();
+
+  Future<void> savePromo(Promo p) async {
+    final d = await _d;
+    if (p.id == null) {
+      await d.insert('promotions', p.toMap());
+    } else {
+      await d.update('promotions', p.toMap(), where: 'id=?', whereArgs: [p.id]);
+    }
+  }
+
+  Future<void> deletePromo(int id) async {
+    await (await _d).delete('promotions', where: 'id=?', whereArgs: [id]);
+  }
+
+  Future<List<PriceList>> priceLists() async => (await (await _d).query('price_lists', orderBy: 'name COLLATE NOCASE')).map((e) => PriceList(e['id'] as int, e['name'] as String)).toList();
+
+  Future<int> createPriceList(String name) async {
+    final d = await _d;
+    final ex = await d.query('price_lists', where: 'name=? COLLATE NOCASE', whereArgs: [name.trim()]);
+    if (ex.isNotEmpty) return ex.first['id'] as int;
+    return d.insert('price_lists', {'name': name.trim()});
+  }
+
+  Future<void> deletePriceList(int id) async {
+    final d = await _d;
+    await d.delete('product_prices', where: 'price_list_id=?', whereArgs: [id]);
+    await d.delete('price_lists', where: 'id=?', whereArgs: [id]);
+  }
+
+  Future<Map<int, double>> priceMap(int listId) async {
+    final r = await (await _d).query('product_prices', where: 'price_list_id=?', whereArgs: [listId]);
+    return {for (final e in r) e['product_id'] as int: _g(e['price'])};
+  }
+
+  Future<void> setListPrice(int listId, int productId, double? price) async {
+    final d = await _d;
+    if (price == null || price <= 0) {
+      await d.delete('product_prices', where: 'price_list_id=? AND product_id=?', whereArgs: [listId, productId]);
+    } else {
+      await d.insert('product_prices', {'price_list_id': listId, 'product_id': productId, 'price': price}, conflictAlgorithm: ConflictAlgorithm.replace);
+    }
+  }
+
+  // =================================================================== batches / expiry
+  /// First-expiry-first-out: a sale takes stock from the batches that expire soonest.
+  Future<void> _consumeBatches(Transaction t, int productId, double qty) async {
+    var left = qty;
+    final rows = await t.query('batches', where: 'product_id=? AND qty_remaining>0', whereArgs: [productId], orderBy: "(expiry=''), expiry, id");
+    for (final b in rows) {
+      if (left <= 1e-9) break;
+      final have = _g(b['qty_remaining']);
+      final take = have < left ? have : left;
+      await t.rawUpdate('UPDATE batches SET qty_remaining = qty_remaining - ? WHERE id=?', [take, b['id']]);
+      left -= take;
+    }
+  }
+
+  /// Batches with stock left that expire within [days] days (already-expired ones included), soonest first.
+  Future<List<Batch>> expiringBatches(int days) async {
+    final cutoff = dayFmt.format(DateTime.now().add(Duration(days: days)));
+    final r = await (await _d).rawQuery("SELECT b.*, p.name FROM batches b JOIN products p ON p.id=b.product_id WHERE b.qty_remaining>0 AND b.expiry<>'' AND b.expiry<=? ORDER BY b.expiry, b.id", [cutoff]);
+    return r.map(Batch.fromMap).toList();
+  }
+
+  Future<Set<int>> expiredProductIds() async {
+    final r = await (await _d).rawQuery("SELECT DISTINCT product_id FROM batches WHERE qty_remaining>0 AND expiry<>'' AND expiry<?", [dayFmt.format(DateTime.now())]);
+    return {for (final e in r) e['product_id'] as int};
+  }
+
+  Future<int> expiringCount(int days) async => (await expiringBatches(days)).length;
+
+  /// Removes the remaining quantity of a batch from stock (stock loss in the books).
+  Future<void> writeOffBatch(int batchId) async {
+    final d = await _d;
+    await d.transaction((t) async {
+      final b = (await t.query('batches', where: 'id=?', whereArgs: [batchId])).first;
+      final qty = _g(b['qty_remaining']);
+      if (qty <= 0) return;
+      final pid = b['product_id'] as int;
+      final cost = _g((await t.query('products', columns: ['cost'], where: 'id=?', whereArgs: [pid])).first['cost']);
+      final now = DateTime.now().toIso8601String();
+      await t.rawUpdate('UPDATE products SET stock = stock - ?, updated_at=? WHERE id=?', [qty, now, pid]);
+      await t.insert('stock_movements', {'product_id': pid, 'delta': -qty, 'reason': 'Expired write-off', 'ref': '${b['batch_no']}', 'created_at': now, 'kind': 'adjust', 'value': -r2(qty * cost)});
+      await t.update('batches', {'qty_remaining': 0}, where: 'id=?', whereArgs: [batchId]);
+    });
+  }
+
+  // ===================================================================== spreadsheet import
+  /// Creates or updates products from parsed rows. Existing = same barcode (or extra barcode) or same SKU.
+  Future<ImportResult> importProducts(List<ImportRow> rows, {required bool updateExisting, required bool setStock}) async {
+    final d = await _d;
+    var created = 0, updated = 0, skipped = 0;
+    final errors = <String>[];
+    final listIds = <String, int>{};
+    await d.transaction((t) async {
+      for (final r in rows) {
+        if (r.error != null) {
+          errors.add('Row ${r.rowNo}: ${r.error}');
+          continue;
+        }
+        try {
+          int? id;
+          if (r.barcode.isNotEmpty) id = await _codeOwner(t, r.barcode);
+          if (id == null && r.sku.isNotEmpty) {
+            final s = await t.query('products', columns: ['id'], where: 'sku=?', whereArgs: [r.sku], limit: 1);
+            if (s.isNotEmpty) id = s.first['id'] as int;
+          }
+          final now = DateTime.now().toIso8601String();
+          if (id != null) {
+            if (!updateExisting) {
+              skipped++;
+              continue;
+            }
+            final cur = Product.fromMap((await t.query('products', where: 'id=?', whereArgs: [id])).first);
+            await t.update(
+              'products',
+              {
+                'name': r.name,
+                'category': r.category,
+                'unit': r.unit,
+                'price': r.price,
+                if (r.cost > 0) 'cost': r.cost,
+                'tax_code': r.tax,
+                if (r.reorder != null) 'reorder_level': r.reorder,
+                if (cur.barcode.isEmpty && r.barcode.isNotEmpty) 'barcode': r.barcode,
+                'active': 1,
+                'updated_at': now,
+              },
+              where: 'id=?',
+              whereArgs: [id],
+            );
+            if (setStock && r.stock != null && (r.stock! - cur.stock).abs() > 1e-9) {
+              final delta = r.stock! - cur.stock;
+              await t.rawUpdate('UPDATE products SET stock = ? WHERE id=?', [r.stock, id]);
+              await t.insert('stock_movements', {'product_id': id, 'delta': delta, 'reason': 'Import stock count', 'ref': '', 'created_at': now, 'kind': 'adjust', 'value': r2(delta * (r.cost > 0 ? r.cost : cur.cost))});
+            }
+            updated++;
+          } else {
+            var sku = r.sku;
+            if (sku.isEmpty) {
+              final n = (int.tryParse(await getSetting('import_seq') ?? '') ?? 0) + 1;
+              await setSetting('import_seq', '$n');
+              sku = 'IMP-${n.toString().padLeft(5, '0')}';
+            }
+            id = await t.insert('products', {'name': r.name, 'sku': sku, 'barcode': r.barcode, 'category': r.category, 'unit': r.unit, 'cost': r.cost, 'price': r.price, 'stock': r.stock ?? 0, 'reorder_level': r.reorder ?? 5, 'tax_code': r.tax, 'active': 1, 'updated_at': now});
+            if ((r.stock ?? 0) != 0) {
+              await t.insert('stock_movements', {'product_id': id, 'delta': r.stock, 'reason': 'Opening stock', 'ref': 'import', 'created_at': now, 'kind': 'opening', 'value': r2(r.stock! * r.cost)});
+            }
+            created++;
+          }
+          Future<void> code(String c, {double pack = 1, String kind = 'ean', String label = ''}) async {
+            final owner = await _codeOwner(t, c);
+            if (owner != null && owner != id) {
+              errors.add('Row ${r.rowNo}: barcode $c already belongs to another product');
+              return;
+            }
+            await t.insert('product_barcodes', {'barcode': c, 'product_id': id, 'pack_qty': pack, 'kind': kind, 'label': label}, conflictAlgorithm: ConflictAlgorithm.replace);
+          }
+
+          for (final c in r.extraBarcodes) {
+            await code(c);
+          }
+          if (r.cartonBarcode.isNotEmpty && r.cartonQty > 1) await code(r.cartonBarcode, pack: r.cartonQty, label: 'Carton');
+          if (r.plu.isNotEmpty) await t.insert('product_barcodes', {'barcode': r.plu, 'product_id': id, 'pack_qty': 1, 'kind': 'plu', 'label': 'Scale PLU'}, conflictAlgorithm: ConflictAlgorithm.replace);
+          for (final e in r.listPrices.entries) {
+            var lid = listIds[e.key];
+            if (lid == null) {
+              final ex = await t.query('price_lists', where: 'name=? COLLATE NOCASE', whereArgs: [e.key]);
+              lid = ex.isNotEmpty ? ex.first['id'] as int : await t.insert('price_lists', {'name': e.key});
+              listIds[e.key] = lid;
+            }
+            await t.insert('product_prices', {'price_list_id': lid, 'product_id': id, 'price': e.value}, conflictAlgorithm: ConflictAlgorithm.replace);
+          }
+        } catch (e) {
+          errors.add('Row ${r.rowNo}: ${e.toString().replaceAll('DatabaseException(', '').split('\n').first}');
+        }
+      }
+    });
+    return ImportResult(created, updated, skipped, errors);
   }
 }

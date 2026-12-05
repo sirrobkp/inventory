@@ -10,6 +10,8 @@ import '../services/printer_service.dart';
 import '../services/report_service.dart';
 import '../services/tra_service.dart';
 import 'models.dart';
+import 'promo.dart';
+import 'scan.dart';
 import 'platform_info.dart';
 import 'repo.dart';
 
@@ -32,6 +34,13 @@ class AppState extends ChangeNotifier {
   Dashboard dash = Dashboard();
   Map<String, String> cfg = {};
   final List<CartLine> cart = [];
+  int priceListId = 0; // 0 = standard (retail) prices
+  List<PriceList> priceLists = [];
+  Map<int, double> listPrices = {};
+  List<Promo> promos = [];
+  Set<int> expiredIds = {}; // products that still hold expired stock (cannot be sold until written off)
+  int expiringCount = 0; // batches expiring within 30 days (or already expired)
+  ScaleConfig get scale => ScaleConfig.fromSettings(cfg);
   bool syncing = false;
   bool online = true;
   String? lastSyncMsg;
@@ -111,6 +120,13 @@ class AppState extends ChangeNotifier {
     products = await repo.products();
     recent = await repo.recentSales();
     dash = await repo.dashboard();
+    promos = (await repo.promotions()).where((p) => p.active).toList();
+    priceLists = await repo.priceLists();
+    if (priceListId > 0 && !priceLists.any((l) => l.id == priceListId)) priceListId = 0;
+    listPrices = priceListId > 0 ? await repo.priceMap(priceListId) : {};
+    expiredIds = await repo.expiredProductIds();
+    expiringCount = await repo.expiringCount(30);
+    _reprice();
     license = LicenseService.evaluate(cfg, DateTime.now());
     if (LicenseService.configured) {
       final c = DateTime.tryParse(cfg['lic_clock'] ?? '');
@@ -150,6 +166,7 @@ class AppState extends ChangeNotifier {
   // ----------------------------------------------------------------------- cart
   /// Returns an error message, or null on success.
   String? addToCart(Product p, [double qty = 1]) {
+    if (expiredIds.contains(p.id)) return '${p.name} has expired stock - write it off first (Stock > Tools > Expiry)';
     final i = cart.indexWhere((l) => l.product.id == p.id);
     final have = i >= 0 ? cart[i].qty : 0;
     if (have + qty > p.stock) return 'Only ${p.stock.toStringAsFixed(p.stock % 1 == 0 ? 0 : 2)} ${p.unit} of ${p.name} in stock';
@@ -158,14 +175,41 @@ class AppState extends ChangeNotifier {
     } else {
       cart.add(CartLine(p, qty));
     }
+    _reprice();
     notifyListeners();
     return null;
   }
+
+  /// Applies the selected price list and any running promotions to every cart line (same rules the sale itself uses).
+  void _reprice() {
+    final day = DateTime.now().toIso8601String().substring(0, 10);
+    for (final l in cart) {
+      final base = listPrices[l.product.id] ?? l.product.price;
+      final pc = bestPrice(base: base, p: l.product, qty: l.qty, promos: promos, day: day);
+      l.listPrice = base;
+      l.unitPrice = pc.price;
+      l.promo = pc.promo;
+    }
+  }
+
+  Future<void> setPriceList(int id) async {
+    priceListId = id;
+    listPrices = id > 0 ? await repo.priceMap(id) : {};
+    _reprice();
+    notifyListeners();
+  }
+
+  /// A scanned/typed code -> product + quantity (carton barcodes and weighing-scale labels included).
+  Future<ScanResult> scanCode(String code) => repo.resolveScan(code, scale);
+
+  /// Adds a resolved scan to the cart. Returns an error or null.
+  String? addScan(ScanResult r) => r.error ?? addToCart(r.product!, r.qty);
 
   String? changeQty(CartLine l, double delta) {
     if (delta > 0 && l.qty + delta > l.product.stock) return 'No more stock for ${l.product.name}';
     l.qty += delta;
     if (l.qty <= 0) cart.remove(l);
+    _reprice();
     notifyListeners();
     return null;
   }
@@ -183,7 +227,7 @@ class AppState extends ChangeNotifier {
   Future<Sale> approveSale({required String payment, String custName = '', String custTin = '', String mobile = ''}) async {
     final fiscal = registered;
     final supplier = fiscalMode == 'supplier';
-    final id = await repo.createSale(lines: List.of(cart), payment: payment, fiscal: fiscal, supplierMode: supplier, custName: custName, custId: custTin, mobile: mobile);
+    final id = await repo.createSale(lines: List.of(cart), payment: payment, fiscal: fiscal, supplierMode: supplier, priceListId: priceListId, custName: custName, custId: custTin, mobile: mobile);
     cart.clear();
     // Supplier APIs issue the receipt number / verification code, so wait (briefly) for it before showing/printing.
     if (fiscal && supplier) {
@@ -218,8 +262,8 @@ class AppState extends ChangeNotifier {
     await refresh();
   }
 
-  Future<void> receiveStock(Product p, {required double qty, required double unitCost, String supplier = '', String supplierTin = '', String invoiceNo = '', String efdReceipt = '', DateTime? date, bool paid = true}) async {
-    await repo.receiveStock(p, qty: qty, unitCostExcl: unitCost, supplier: supplier, supplierTin: supplierTin, invoiceNo: invoiceNo, efdReceipt: efdReceipt, date: date ?? DateTime.now(), paid: paid);
+  Future<void> receiveStock(Product p, {required double qty, required double unitCost, String supplier = '', String supplierTin = '', String invoiceNo = '', String efdReceipt = '', DateTime? date, bool paid = true, String batchNo = '', DateTime? expiry}) async {
+    await repo.receiveStock(p, qty: qty, unitCostExcl: unitCost, supplier: supplier, supplierTin: supplierTin, invoiceNo: invoiceNo, efdReceipt: efdReceipt, date: date ?? DateTime.now(), paid: paid, batchNo: batchNo, expiry: expiry);
     await refresh();
   }
 

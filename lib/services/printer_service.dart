@@ -118,6 +118,7 @@ List<RLine> buildReceipt(Sale s, Map<String, String> c, int w) {
   for (final i in s.items) {
     left(i.name.toUpperCase());
     lr('  ${fmtQty(i.qty)} x ${_n(i.unitPrice)}', '${_n(i.amount)} ${i.taxCode}');
+    if (i.promo.isNotEmpty) left('  PROMO: ${i.promo}');
   }
   hr();
   lr('TOTAL EXCL OF TAX:', _n(s.totalExcl));

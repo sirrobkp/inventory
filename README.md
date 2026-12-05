@@ -51,3 +51,14 @@ Settings > Cloud backup. Uses Firebase Auth (email/password) + Firestore over th
 no Firebase plugins are compiled in, so no CocoaPods / Swift Package Manager / Gradle changes and it works on every platform.
 Local SQLite stays the live store (offline-first). Paste the security rules shown by "Copy Firestore security rules".
 Restore REPLACES local data with the latest snapshot. This is backup/restore, not live multi-device sync.
+
+## Supermarket tools (Stock tab > tools button)
+- **Import products** from Excel (.xlsx) or CSV: columns recognised by name, preview before saving; supports extra barcodes,
+  carton barcode + units per carton, scale PLU, opening stock and extra price lists (header "price:Wholesale"). A sample CSV is provided in the app.
+- **Barcodes & packs** per product: main barcode, extra barcodes, carton/pack barcodes (scanning adds/sells N units) and a scale PLU.
+- **Receive stock by scanning**: known item or carton adds stock; unknown barcode opens a quick create form; optional batch + expiry.
+- **Weighing-scale labels**: configure the scale's EAN-13 layout (prefix, PLU, weight/price digits) with a live test; scanning a label sells that weight.
+- **Label printing**: A4 sheet or label roll; shop-made Code 128 codes (KB000123) for items without a barcode.
+- **Batches & expiry**: first-expiry-first-out on sale; expired stock blocks selling until written off (recorded as a stock loss).
+- **Promotions** (percent / amount off / special price, by product, category or everything, dates, minimum quantity; cheapest valid price wins)
+  and **price lists** (e.g. Wholesale) chosen at the till. Applied by the sale itself, printed on the receipt.
