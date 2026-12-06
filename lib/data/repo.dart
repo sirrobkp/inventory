@@ -887,10 +887,10 @@ class Repo {
   }
 
   /// Batches with stock left that expire within [days] days (already-expired ones included), soonest first.
-  Future<List<Batch>> expiringBatches(int days) async {
+  Future<List<StockBatch>> expiringBatches(int days) async {
     final cutoff = dayFmt.format(DateTime.now().add(Duration(days: days)));
     final r = await (await _d).rawQuery("SELECT b.*, p.name FROM batches b JOIN products p ON p.id=b.product_id WHERE b.qty_remaining>0 AND b.expiry<>'' AND b.expiry<=? ORDER BY b.expiry, b.id", [cutoff]);
-    return r.map(Batch.fromMap).toList();
+    return r.map(StockBatch.fromMap).toList();
   }
 
   Future<Set<int>> expiredProductIds() async {

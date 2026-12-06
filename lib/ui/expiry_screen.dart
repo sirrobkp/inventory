@@ -32,7 +32,7 @@ class _ExpiryScreenState extends State<ExpiryScreen> {
           Text('Add a batch number and expiry date when you receive stock. Sales use the soonest-expiring batch first.', style: t(10, w: FontWeight.w500, c: K.dim, h: 1.4)),
           const SizedBox(height: 12),
           Expanded(
-            child: FutureBuilder<List<Batch>>(
+            child: FutureBuilder<List<StockBatch>>(
               key: ValueKey('$days-$rev'),
               future: s.repo.expiringBatches(days),
               builder: (_, snap) {

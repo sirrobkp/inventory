@@ -423,13 +423,13 @@ class CreditDoc {
   bool get settled => balance < 0.5;
 }
 
-class Batch {
-  Batch({required this.id, required this.productId, required this.product, required this.batchNo, this.expiry, required this.received, required this.remaining, required this.cost});
+class StockBatch {
+  StockBatch({required this.id, required this.productId, required this.product, required this.batchNo, this.expiry, required this.received, required this.remaining, required this.cost});
   final int id, productId;
   final String product, batchNo;
   final DateTime? expiry;
   final double received, remaining, cost;
-  factory Batch.fromMap(Map<String, Object?> m) => Batch(
+  factory StockBatch.fromMap(Map<String, Object?> m) => StockBatch(
         id: m['id'] as int,
         productId: m['product_id'] as int,
         product: (m['name'] as String?) ?? '',
