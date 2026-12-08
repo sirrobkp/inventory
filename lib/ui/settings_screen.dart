@@ -183,7 +183,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
           value: s.cfg['auto_print'] == '1',
           onChanged: (v) => s.saveCfg({'auto_print': v ? '1' : '0'}),
         ),
-        if (isDesktop) Text('Printing uses your computer\'s printers: when you tap Print, pick the receipt/thermal printer and its paper size in the print dialog. 58/80 mm above sets the Bluetooth layout on phones.', style: t(11, w: FontWeight.w500, c: K.muted, h: 1.5)) else ...[
+        if (isDesktop) ...[
+          Text('Printing uses your computer\'s printers. Choose the paper your receipt printer uses; you pick the printer itself in the print dialog.', style: t(11, w: FontWeight.w500, c: K.muted, h: 1.5)),
+          const SizedBox(height: 10),
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            Chip2('A4 / Letter', selected: (s.cfg['desktop_paper'] ?? 'a4') == 'a4', onTap: () => s.saveCfg({'desktop_paper': 'a4'})),
+            Chip2('80 mm roll', selected: s.cfg['desktop_paper'] == '80', onTap: () => s.saveCfg({'desktop_paper': '80'})),
+            Chip2('58 mm roll', selected: s.cfg['desktop_paper'] == '58', onTap: () => s.saveCfg({'desktop_paper': '58'})),
+          ]),
+        ] else ...[
         Text(s.cfg['printer_mac'] == null || s.cfg['printer_mac']!.isEmpty ? 'No printer selected' : 'Selected: ${s.cfg['printer_name'] ?? ''} (${s.cfg['printer_mac']})', style: t(11, w: FontWeight.w500, c: K.muted)),
         const SizedBox(height: 10),
         LimeButton('Find paired Bluetooth printers', icon: Ic.bluetooth, outline: true, onTap: _findPrinters),

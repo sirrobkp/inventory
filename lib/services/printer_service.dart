@@ -1,8 +1,9 @@
+import 'dart:async';
 import 'dart:io' show File, Platform;
 import 'dart:typed_data';
 
 import 'package:esc_pos_utils_plus/esc_pos_utils_plus.dart';
-import 'package:flutter/widgets.dart' show BuildContext;
+import 'package:flutter/material.dart' show BuildContext, ScaffoldMessenger, SnackBar, Text;
 import 'package:intl/intl.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:pdf/pdf.dart';
@@ -246,14 +247,56 @@ class PrinterService {
 
   /// Full-page A4 PDF saved to a file and handed to the share sheet (iOS-safe anchor).
   Future<void> sharePdf(BuildContext context, Sale s, Map<String, String> c) async {
-    final bytes = await pdfBytes(s, c, format: PdfPageFormat.a4);
-    final dir = await getTemporaryDirectory();
-    final f = File('${dir.path}/receipt_${s.number}.pdf');
-    await f.writeAsBytes(bytes, flush: true);
-    if (!context.mounted) return;
-    await shareFile(context, f.path);
+    try {
+      final bytes = await pdfBytes(s, c, format: PdfPageFormat.a4).timeout(const Duration(seconds: 30));
+      final dir = await getTemporaryDirectory();
+      final f = File('${dir.path}/receipt_${s.number}.pdf');
+      await f.writeAsBytes(bytes, flush: true);
+      if (!context.mounted) return;
+      await shareFile(context, f.path);
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(SnackBar(content: Text('Could not share the receipt: $e')));
+      }
+    }
+  }
+
+  /// Desktop prints on a fixed paper size chosen in Settings (A4 / 80 mm roll / 58 mm roll) so the print preview
+  /// never has to re-layout; phones follow whatever paper the print dialog reports.
+  PdfPageFormat _desktopFormat(Map<String, String> c) => switch (c['desktop_paper']) {
+        '80' => PdfPageFormat.roll80,
+        '58' => const PdfPageFormat(58 * PdfPageFormat.mm, double.infinity),
+        _ => PdfPageFormat.a4,
+      };
+
+  /// Never throws or hangs: a failure becomes a one-page PDF that says what went wrong.
+  Future<Uint8List> _safePdf(Sale s, Map<String, String> c, PdfPageFormat format) async {
+    try {
+      return await pdfBytes(s, c, format: _sane(format)).timeout(const Duration(seconds: 30));
+    } catch (e) {
+      final d = pw.Document();
+      d.addPage(pw.Page(build: (_) => pw.Center(child: pw.Text('Could not build the receipt:\n${_a('$e')}', style: const pw.TextStyle(fontSize: 11)))));
+      return d.save();
+    }
+  }
+
+  /// Guards against a print dialog reporting an empty / absurd page (that made layout loop forever).
+  PdfPageFormat _sane(PdfPageFormat f) {
+    final w = f.width, h = f.height;
+    if (w.isNaN || w.isInfinite || w < 100 || w > 5000 || h.isNaN || h < 100) return PdfPageFormat.a4;
+    return f;
   }
 
   /// System print dialog (AirPrint / Wi-Fi / USB / roll printers). The layout follows the paper the user picks.
-  Future<void> printPdf(Sale s, Map<String, String> c) => Printing.layoutPdf(name: 'Receipt ${s.number}', onLayout: (format) => pdfBytes(s, c, format: format));
+  Future<void> printPdf(Sale s, Map<String, String> c) async {
+    final fixed = isDesktop ? _desktopFormat(c) : null;
+    await Printing.layoutPdf(
+      name: 'Receipt ${s.number}',
+      format: fixed ?? PdfPageFormat.standard,
+      dynamicLayout: fixed == null, // desktop: one fixed layout, no endless re-layout
+      onLayout: (format) => _safePdf(s, c, fixed ?? format),
+    );
+  }
 }

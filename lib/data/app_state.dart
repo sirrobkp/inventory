@@ -244,7 +244,13 @@ class AppState extends ChangeNotifier {
 
   Sale live(Sale s) => recent.firstWhere((e) => e.id == s.id, orElse: () => s);
 
-  Future<String> printReceipt(Sale s) => printer.printSale(s, cfg);
+  Future<String> printReceipt(Sale s) async {
+    try {
+      return await printer.printSale(s, cfg);
+    } catch (e) {
+      return 'Could not print: $e';
+    }
+  }
 
   // ------------------------------------------------------------------- products
   Future<void> saveProduct(Product p) async {

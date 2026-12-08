@@ -7,8 +7,9 @@ import 'package:share_plus/share_plus.dart';
 /// Shares a file. iOS (and iPad especially) REQUIRES a non-zero source rectangle inside the screen,
 /// otherwise share_plus throws "sharePositionOrigin: argument must be set, {{x, y}, {w, h}} must be non-zero...".
 Future<void> shareFile(BuildContext context, String path, {String? text}) async {
-  // Desktop: no system share sheet for files - let the user choose where to save it.
-  if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
+  // Windows/Linux have no system share sheet for files - let the user choose where to save it.
+  // (macOS uses the native share sheet below, like iOS; the Save-As panel can hang inside the sandbox.)
+  if (Platform.isWindows || Platform.isLinux) {
     final name = path.split(Platform.pathSeparator).last;
     final dest = await FilePicker.platform.saveFile(dialogTitle: 'Save file', fileName: name);
     if (dest != null) await File(path).copy(dest);
