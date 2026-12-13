@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
 /// Shares a file. iOS (and iPad especially) REQUIRES a non-zero source rectangle inside the screen,
@@ -24,4 +25,12 @@ Future<void> shareFile(BuildContext context, String path, {String? text}) async 
     if (inside) origin = r;
   }
   await Share.shareXFiles([XFile(path)], text: text, sharePositionOrigin: origin);
+}
+
+/// A file in the app's temporary folder. The folder is created first: on macOS it does not exist until something
+/// creates it (iOS does it for you), and writing to a missing folder throws PathNotFoundException.
+Future<File> tempFile(String name) async {
+  final dir = await getTemporaryDirectory();
+  await dir.create(recursive: true);
+  return File('${dir.path}/${name.replaceAll(RegExp(r'[^A-Za-z0-9_.\-]'), '_')}');
 }

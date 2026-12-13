@@ -5,7 +5,6 @@ import 'dart:typed_data';
 import 'package:esc_pos_utils_plus/esc_pos_utils_plus.dart';
 import 'package:flutter/material.dart' show BuildContext, ScaffoldMessenger, SnackBar, Text;
 import 'package:intl/intl.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:permission_handler/permission_handler.dart';
@@ -249,8 +248,7 @@ class PrinterService {
   Future<void> sharePdf(BuildContext context, Sale s, Map<String, String> c) async {
     try {
       final bytes = await pdfBytes(s, c, format: PdfPageFormat.a4).timeout(const Duration(seconds: 30));
-      final dir = await getTemporaryDirectory();
-      final f = File('${dir.path}/receipt_${s.number}.pdf');
+      final f = await tempFile('receipt_${s.number}.pdf');
       await f.writeAsBytes(bytes, flush: true);
       if (!context.mounted) return;
       await shareFile(context, f.path);

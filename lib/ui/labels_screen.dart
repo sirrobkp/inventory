@@ -1,8 +1,8 @@
-import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
-import 'package:path_provider/path_provider.dart';
+import 'package:pdf/pdf.dart';
+import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 import 'package:provider/provider.dart';
 
@@ -55,12 +55,23 @@ class _LabelsScreenState extends State<LabelsScreen> {
       } else {
         final svc = LabelService();
         final wMm = double.tryParse(w.text) ?? 50, hMm = double.tryParse(h.text) ?? 30;
-        Future<Uint8List> bytes() => svc.build(specs, layout: layout, wMm: wMm, hMm: hMm, showPrice: showPrice);
+        // never hangs: a failure becomes a one-page PDF that says what went wrong
+        Future<Uint8List> bytes() async {
+          try {
+            return await svc.build(specs, layout: layout, wMm: wMm, hMm: hMm, showPrice: showPrice).timeout(const Duration(seconds: 30));
+          } catch (e) {
+            final d = pw.Document();
+            d.addPage(pw.Page(build: (_) => pw.Center(child: pw.Text('Could not build the labels: $e'))));
+            return d.save();
+          }
+        }
+
         if (print) {
-          await Printing.layoutPdf(name: 'Labels', onLayout: (_) => bytes());
+          // the label PDF does not depend on the dialog's paper, so ask for ONE fixed layout (no endless re-layout on macOS)
+          final fmt = layout == 'roll' ? PdfPageFormat(wMm * PdfPageFormat.mm, hMm * PdfPageFormat.mm) : PdfPageFormat.a4;
+          await Printing.layoutPdf(name: 'Labels', format: fmt, dynamicLayout: false, onLayout: (_) => bytes());
         } else {
-          final dir = await getTemporaryDirectory();
-          final f = File('${dir.path}/labels.pdf');
+          final f = await tempFile('labels.pdf');
           await f.writeAsBytes(await bytes(), flush: true);
           if (mounted) await shareFile(context, f.path);
         }

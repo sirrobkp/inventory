@@ -4,7 +4,6 @@ import 'dart:io';
 import 'package:excel/excel.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
 
 import '../data/app_state.dart';
@@ -82,8 +81,7 @@ class _ImportScreenState extends State<ImportScreen> {
   }
 
   Future<void> _sample() async {
-    final dir = await getTemporaryDirectory();
-    final f = File('${dir.path}/kibo_products_sample.csv');
+    final f = await tempFile('kibo_products_sample.csv');
     await f.writeAsString(_sampleCsv);
     if (mounted) await shareFile(context, f.path);
   }
