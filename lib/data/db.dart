@@ -11,7 +11,7 @@ class Db {
   static Future<Database> _open() async {
     return openDatabase(
       await path,
-      version: 6,
+      version: 7,
       onUpgrade: (d, oldV, newV) async {
         // Every step is safe to run twice (columns are only added when missing, tables use IF NOT EXISTS).
         if (oldV < 2) {
@@ -40,8 +40,10 @@ class Db {
           await _addCol(d, 'equity_ledger', 'ref_type', "TEXT DEFAULT ''");
           await _addCol(d, 'equity_ledger', 'ref_id', 'INTEGER DEFAULT 0');
           await _v5(d);
-        await _v6(d);
+          await _v6(d);
         }
+        // Version 6 new installs were created without the v6 tables, which left the app stuck on the launch screen.
+        if (oldV < 7) await _v6(d);
       },
       onConfigure: (d) async => d.execute('PRAGMA foreign_keys = ON'),
       onCreate: (d, v) async {
@@ -83,6 +85,7 @@ class Db {
         await _v2(d);
         await _v3(d);
         await _v5(d);
+        await _v6(d);
       },
     );
   }

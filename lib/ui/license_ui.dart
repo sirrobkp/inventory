@@ -43,7 +43,7 @@ class _LicenseGateState extends State<LicenseGate> {
     final body = st == LicenseState.suspended
         ? 'Your subscription has been switched off. Please contact support.'
         : st == LicenseState.needsCheck
-            ? 'The app has not been able to confirm your subscription for a while. Connect to the internet and tap Check again.'
+            ? 'The app cannot confirm your subscription. Check that the date and time on this device are correct, connect to the internet and tap Check again.'
             : 'Your subscription period has ended. Renew to continue selling. Your data is safe on this device.';
     final price = int.tryParse(c['lic_price'] ?? '') ?? 50000;
     final msg = c['lic_msg'] ?? '';
@@ -113,7 +113,7 @@ class LicenseBanner extends StatelessWidget {
     final price = int.tryParse(s.cfg['lic_price'] ?? '') ?? 50000;
     String? text;
     if (l.state == LicenseState.grace) {
-      final grace = int.tryParse(s.cfg['lic_grace'] ?? '') ?? 3;
+      final grace = int.tryParse(s.cfg['lic_grace'] ?? '') ?? 0;
       final left = (l.paidUntil!.add(Duration(days: grace)).difference(now).inHours / 24).ceil();
       text = 'Your subscription has expired. The app will lock in $left day${left == 1 ? '' : 's'}. Renew now: ${money(price)} per month.';
     } else if ((l.state == LicenseState.ok || l.state == LicenseState.trial) && days != null && days <= 7) {

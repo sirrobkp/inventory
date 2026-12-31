@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart' show AppLifecycleListener;
 
 import '../services/cloud_service.dart';
 import '../services/generic_vfd_service.dart';
@@ -46,6 +47,13 @@ class AppState extends ChangeNotifier {
   String? lastSyncMsg;
 
   Timer? _timer;
+  Timer? _licensePoll; // near-live check while the app is on screen
+  Timer? _licenseAlarm; // fires at the exact moment the subscription runs out, online or not
+  AppLifecycleListener? _lifecycle;
+  DateTime? _clockMark;
+  final _clockRunning = Stopwatch()..start();
+  static const _pollEvery = Duration(seconds: 15);
+  bool _polling = false;
   StreamSubscription<List<ConnectivityResult>>? _conn;
 
   /// Income-tax rate for the books (company 30% by default; editable in Settings).
@@ -63,6 +71,17 @@ class AppState extends ChangeNotifier {
       await repo.setSetting('lic_first_run', DateTime.now().toUtc().toIso8601String());
     }
     await refresh();
+    if (LicenseService.configured) {
+      _startLicensePoll();
+      _lifecycle = AppLifecycleListener(
+        onResume: () {
+          _applyLicense();
+          _startLicensePoll();
+          unawaited(pollLicense());
+        },
+        onHide: () => _licensePoll?.cancel(),
+      );
+    }
     _timer = Timer.periodic(const Duration(seconds: 60), (_) {
       syncNow(silent: true);
       maybeAutoBackup();
@@ -71,11 +90,60 @@ class AppState extends ChangeNotifier {
     _conn = Connectivity().onConnectivityChanged.listen((r) {
       online = !r.contains(ConnectivityResult.none);
       notifyListeners();
-      if (online) syncNow(silent: true);
+      if (online) {
+        syncNow(silent: true);
+        maybeLicenseSync(force: true);
+      }
     });
     unawaited(syncNow(silent: true));
     unawaited(maybeAutoBackup());
     unawaited(maybeLicenseSync());
+  }
+
+  void _startLicensePoll() {
+    _licensePoll?.cancel();
+    _licensePoll = Timer.periodic(_pollEvery, (_) => pollLicense());
+  }
+
+  /// Picks up a payment, extension or switch-off made in Kibo Admin.
+  Future<void> pollLicense() async {
+    if (_polling || !LicenseService.configured) return;
+    _polling = true;
+    try {
+      if (await licenseSvc.poll()) await _reloadLicense();
+    } finally {
+      _polling = false;
+    }
+  }
+
+  /// Re-reads only the subscription settings (much cheaper than a full refresh).
+  Future<void> _reloadLicense() async {
+    final all = await repo.allSettings();
+    final changed = all['lic_status'] != cfg['lic_status'] || all['lic_paid_until'] != cfg['lic_paid_until'] || all['lic_msg'] != cfg['lic_msg'];
+    cfg = all;
+    _clockMark = null; // the server time just stored replaces what we had counted
+    _applyLicense(notify: changed);
+  }
+
+  /// Decides locked / unlocked from the cached state and sets the alarm for the next change.
+  void _applyLicense({bool notify = true}) {
+    if (!LicenseService.configured) return;
+    final device = DateTime.now().toUtc();
+    final stored = DateTime.tryParse(cfg['lic_clock'] ?? '');
+    var mark = _clockMark ?? stored;
+    if (stored != null && mark != null && stored.isAfter(mark)) mark = stored;
+    final now = trustedTime(device, mark, _clockMark == null ? Duration.zero : _clockRunning.elapsed);
+    _clockMark = now;
+    _clockRunning.reset();
+    cfg['lic_clock'] = now.toIso8601String();
+    unawaited(repo.setSetting('lic_clock', now.toIso8601String()));
+
+    final before = license;
+    license = LicenseService.evaluate(cfg, device);
+    _licenseAlarm?.cancel();
+    final next = nextLicenseChange(cfg, now);
+    if (next != null) _licenseAlarm = Timer(next.difference(now) + const Duration(seconds: 1), _applyLicense);
+    if (notify || before.state != license.state || before.paidUntil != license.paidUntil) notifyListeners();
   }
 
   /// Registers/heartbeats with the subscription server at most every 30 minutes (or now when [force]).
@@ -90,6 +158,7 @@ class AppState extends ChangeNotifier {
       'statLowStock': lowStockCount,
       'statProducts': products.length,
     });
+    if (licenseError == null) _clockMark = null;
     await refresh();
   }
 
@@ -111,6 +180,9 @@ class AppState extends ChangeNotifier {
   @override
   void dispose() {
     _timer?.cancel();
+    _licensePoll?.cancel();
+    _licenseAlarm?.cancel();
+    _lifecycle?.dispose();
     _conn?.cancel();
     super.dispose();
   }
@@ -127,11 +199,7 @@ class AppState extends ChangeNotifier {
     expiredIds = await repo.expiredProductIds();
     expiringCount = await repo.expiringCount(30);
     _reprice();
-    license = LicenseService.evaluate(cfg, DateTime.now());
-    if (LicenseService.configured) {
-      final c = DateTime.tryParse(cfg['lic_clock'] ?? '');
-      if (c == null || DateTime.now().isAfter(c)) unawaited(repo.setSetting('lic_clock', DateTime.now().toUtc().toIso8601String()));
-    }
+    _applyLicense(notify: false);
     notifyListeners();
   }
 
@@ -225,6 +293,8 @@ class AppState extends ChangeNotifier {
   /// Approves the current cart: fiscal counters + stock + queue in one DB transaction, then
   /// kicks off the automatic TRA upload (and auto-print if enabled). Throws StateError on stock errors.
   Future<Sale> approveSale({required String payment, String custName = '', String custTin = '', String mobile = ''}) async {
+    _applyLicense();
+    if (license.locked) throw StateError('Your subscription is not active');
     final fiscal = registered;
     final supplier = fiscalMode == 'supplier';
     final id = await repo.createSale(lines: List.of(cart), payment: payment, fiscal: fiscal, supplierMode: supplier, priceListId: priceListId, custName: custName, custId: custTin, mobile: mobile);

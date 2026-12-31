@@ -62,5 +62,6 @@ sed -i.bak -E 's/IPHONEOS_DEPLOYMENT_TARGET = [0-9.]+;/IPHONEOS_DEPLOYMENT_TARGE
 if [ -f ios/Podfile ]; then
   sed -i.bak -E "s/^# *platform :ios.*/platform :ios, '15.5'/; s/^platform :ios.*/platform :ios, '15.5'/" ios/Podfile && rm -f ios/Podfile.bak
 fi
+python3 tool/dark_splash.py
 bash tool/raise_compile_sdk.sh
 echo "Platform preparation done."
