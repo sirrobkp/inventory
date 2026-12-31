@@ -48,13 +48,16 @@ class Repo {
     return r.isEmpty ? null : Product.fromMap(r.first);
   }
 
-  Future<void> saveProduct(Product p) async {
+  Future<void> saveProduct(Product p, {String batchNo = '', DateTime? expiry}) async {
     final d = await _d;
     await d.transaction((t) async {
       if (p.id == null) {
         final id = await t.insert('products', p.toMap());
         if (p.stock != 0) {
           await t.insert('stock_movements', {'product_id': id, 'delta': p.stock, 'reason': 'Opening stock', 'ref': '', 'created_at': DateTime.now().toIso8601String(), 'kind': 'opening', 'value': r2(p.stock * p.cost)});
+        }
+        if (p.stock > 0 && (batchNo.isNotEmpty || expiry != null)) {
+          await t.insert('batches', {'product_id': id, 'batch_no': batchNo, 'expiry': expiry == null ? '' : dayFmt.format(expiry), 'qty_received': p.stock, 'qty_remaining': p.stock, 'cost': p.cost, 'received_at': DateTime.now().toIso8601String()});
         }
       } else {
         final m = p.toMap()..remove('stock'); // stock only changes through movements

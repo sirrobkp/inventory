@@ -7,6 +7,7 @@ import 'package:flutter/widgets.dart' show AppLifecycleListener;
 import '../services/cloud_service.dart';
 import '../services/generic_vfd_service.dart';
 import '../services/license_service.dart';
+import '../services/notification_service.dart';
 import '../services/printer_service.dart';
 import '../services/report_service.dart';
 import '../services/tra_service.dart';
@@ -198,6 +199,7 @@ class AppState extends ChangeNotifier {
     listPrices = priceListId > 0 ? await repo.priceMap(priceListId) : {};
     expiredIds = await repo.expiredProductIds();
     expiringCount = await repo.expiringCount(30);
+    unawaited(Notifier.update(repo, products));
     _reprice();
     _applyLicense(notify: false);
     notifyListeners();
@@ -323,8 +325,8 @@ class AppState extends ChangeNotifier {
   }
 
   // ------------------------------------------------------------------- products
-  Future<void> saveProduct(Product p) async {
-    await repo.saveProduct(p);
+  Future<void> saveProduct(Product p, {String batchNo = '', DateTime? expiry}) async {
+    await repo.saveProduct(p, batchNo: batchNo, expiry: expiry);
     await refresh();
   }
 

@@ -175,6 +175,8 @@ class _ProductFormState extends State<ProductForm> {
   late final price = TextEditingController(text: widget.product == null ? '' : fmtQty(widget.product!.price));
   late final cost = TextEditingController(text: widget.product == null ? '' : fmtQty(widget.product!.cost));
   late final stock = TextEditingController();
+  final batchNo = TextEditingController();
+  DateTime? expiry; // for the opening stock of a new product
   late final reorder = TextEditingController(text: fmtQty(widget.product?.reorderLevel ?? 5));
   late String tax = widget.product?.taxCode ?? 'A';
   bool get edit => widget.product != null;
@@ -202,8 +204,9 @@ class _ProductFormState extends State<ProductForm> {
       reorderLevel: double.tryParse(reorder.text) ?? 5,
       taxCode: tax,
     );
+    if (!edit && (expiry != null || batchNo.text.trim().isNotEmpty) && p.stock <= 0) return toast(context, 'Enter the opening stock that this expiry date or batch belongs to');
     try {
-      await s.saveProduct(p);
+      await s.saveProduct(p, batchNo: batchNo.text.trim(), expiry: expiry);
       if (mounted) Navigator.pop(context);
     } catch (e) {
       if (mounted) toast(context, e.toString().contains('UNIQUE') ? 'SKU already exists' : '$e');
@@ -222,6 +225,27 @@ class _ProductFormState extends State<ProductForm> {
       Row(children: [Expanded(child: f(category, 'Category')), const SizedBox(width: 10), Expanded(child: f(unit, 'Unit'))]),
       Row(children: [Expanded(child: f(price, 'Selling price (incl. VAT)', k: numKb)), const SizedBox(width: 10), Expanded(child: f(cost, 'Cost (excl. VAT)', k: numKb))]),
       Row(children: [if (!edit) ...[Expanded(child: f(stock, 'Opening stock', k: numKb)), const SizedBox(width: 10)], Expanded(child: f(reorder, 'Reorder level', k: numKb))]),
+      if (!edit)
+        Row(children: [
+          Expanded(child: f(batchNo, 'Batch no. (optional)')),
+          const SizedBox(width: 10),
+          Expanded(
+            child: GestureDetector(
+              onTap: () async {
+                final d = await pickDate(context, expiry, first: DateTime.now().subtract(const Duration(days: 365)));
+                if (d != null) setState(() => expiry = d);
+              },
+              child: Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Glass(
+                  radius: 16,
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 16),
+                  child: Text(expiry == null ? 'Expiry date (optional)' : 'Expires ${expiry!.year}-${expiry!.month.toString().padLeft(2, '0')}-${expiry!.day.toString().padLeft(2, '0')}', style: t(12)),
+                ),
+              ),
+            ),
+          ),
+        ]),
       DropdownButtonFormField<String>(
         initialValue: tax,
         dropdownColor: K.sheet,

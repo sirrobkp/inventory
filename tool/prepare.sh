@@ -63,5 +63,6 @@ if [ -f ios/Podfile ]; then
   sed -i.bak -E "s/^# *platform :ios.*/platform :ios, '15.5'/; s/^platform :ios.*/platform :ios, '15.5'/" ios/Podfile && rm -f ios/Podfile.bak
 fi
 python3 tool/dark_splash.py
+python3 tool/setup_notifications.py
 bash tool/raise_compile_sdk.sh
 echo "Platform preparation done."
