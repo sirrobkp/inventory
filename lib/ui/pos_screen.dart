@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
+
+import '../services/beep.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
 import '../data/app_state.dart';
@@ -31,6 +33,7 @@ class PosScreen extends StatelessWidget {
             final r = await s.scanCode(code);
             final err = s.addScan(r);
             if (err != null) return err;
+            Beep.play();
             return 'Added: ${r.product!.name}${r.note.isEmpty ? '' : ' (${r.note})'}  (${s.cart.length} lines)';
           },
         ),

@@ -159,7 +159,11 @@ class AppState extends ChangeNotifier {
       'statLowStock': lowStockCount,
       'statProducts': products.length,
     });
-    if (licenseError == null) _clockMark = null;
+    if (licenseError == null) {
+      _clockMark = null;
+    } else {
+      _lastLicenseSync = DateTime.now().subtract(const Duration(minutes: 28)); // try again in 2 minutes, not 30
+    }
     await refresh();
   }
 

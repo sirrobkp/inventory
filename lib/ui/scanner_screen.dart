@@ -17,9 +17,8 @@ class ScannerScreen extends StatefulWidget {
 }
 
 class _ScannerScreenState extends State<ScannerScreen> {
-  final _ctl = MobileScannerController(detectionSpeed: DetectionSpeed.noDuplicates, facing: CameraFacing.back);
-  String? _last;
-  DateTime _lastAt = DateTime(2000);
+  final _ctl = MobileScannerController(detectionSpeed: DetectionSpeed.normal, detectionTimeoutMs: 200, facing: CameraFacing.back);
+  final _seen = <String, DateTime>{}; // when each code was last in front of the camera
   String _msg = 'Point the camera at a barcode';
   bool _busy = false;
 
@@ -30,21 +29,29 @@ class _ScannerScreenState extends State<ScannerScreen> {
   }
 
   Future<void> _detect(BarcodeCapture cap) async {
-    if (_busy) return;
-    final code = cap.barcodes.firstOrNull?.rawValue;
-    if (code == null || code.isEmpty) return;
-    if (code == _last && DateTime.now().difference(_lastAt).inMilliseconds < 1500) return;
+    // A code counts once. It can be scanned again only after it has been out of view for 1.5 seconds.
+    final now = DateTime.now();
+    String? code;
+    for (final barcode in cap.barcodes) {
+      final value = barcode.rawValue;
+      if (value == null || value.isEmpty) continue;
+      final before = _seen[value];
+      final isNew = before == null || now.difference(before).inMilliseconds > 1500;
+      if (isNew && (_busy || code != null)) continue; // leave it for the next frame
+      _seen[value] = now;
+      if (isNew) code = value;
+    }
+    if (code == null) return;
     _busy = true;
-    _last = code;
-    _lastAt = DateTime.now();
     final m = await widget.onCode(code);
     if (!mounted) return;
     if (widget.continuous) {
-      setState(() => _msg = m ?? code);
+      setState(() => _msg = m ?? code!);
+      _seen[code] = DateTime.now();
+      _busy = false;
     } else {
-      Navigator.pop(context, code);
+      Navigator.pop(context, code); // stays busy so a second code cannot close the page underneath
     }
-    _busy = false;
   }
 
   @override

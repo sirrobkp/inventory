@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
+import '../services/beep.dart';
 import '../data/app_state.dart';
 import '../data/models.dart';
 import '../data/platform_info.dart';
@@ -51,6 +52,7 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
     final r = await s.scanCode(code);
     if (r.error == null) {
       _addLine(r.product!, r.qty);
+      if (!allowCreate) Beep.play(); // camera scan
       return '${r.product!.name}  +${fmtQty(r.qty)}${r.note.isEmpty ? '' : ' (${r.note})'}';
     }
     if (r.error!.startsWith('Unknown')) {

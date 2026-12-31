@@ -76,6 +76,14 @@ class LicenseService {
   String? _s(Map? f, String k) => ((f?[k]) as Map?)?['stringValue'] as String?;
   int? _i(Map? f, String k) => int.tryParse('${((f?[k]) as Map?)?['integerValue'] ?? ''}');
 
+  String _reason(http.Response r) {
+    try {
+      return '${((jsonDecode(r.body) as Map)['error'] as Map)['message']}';
+    } catch (_) {
+      return 'no details';
+    }
+  }
+
   /// Stores what the server says about this installation. The server's own clock becomes the trusted time.
   Future<void> _store(http.Response me) async {
     final f = (jsonDecode(me.body) as Map)['fields'] as Map?;
@@ -129,7 +137,10 @@ class LicenseService {
         'updateTransforms': [{'fieldPath': 'lastSeen', 'setToServerValue': 'REQUEST_TIME'}],
         'currentDocument': {'exists': true},
       });
-      if (r.statusCode == 404 || (r.statusCode == 400 && r.body.contains('NOT_FOUND'))) {
+      var missing = r.statusCode == 404 || (r.statusCode == 400 && r.body.contains('NOT_FOUND'));
+      // The security rules can answer "permission denied" for a record that does not exist yet, so look for it.
+      if (r.statusCode == 403) missing = (await _get('installations/$_uid')).statusCode == 404;
+      if (missing) {
         // first run on this installation: create it as a trial (the server rules cap the trial length)
         var trialDays = 14;
         final cr = await _get('config/app');
@@ -148,7 +159,7 @@ class LicenseService {
           'currentDocument': {'exists': false},
         });
       }
-      if (r.statusCode != 200) return 'License server error (HTTP ${r.statusCode})';
+      if (r.statusCode != 200) return 'License server error (HTTP ${r.statusCode}): ${_reason(r)}';
 
       final me = await _get('installations/$_uid');
       if (me.statusCode != 200) return 'Could not read subscription (HTTP ${me.statusCode})';
