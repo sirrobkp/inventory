@@ -170,14 +170,14 @@ class ProductForm extends StatefulWidget {
 class _ProductFormState extends State<ProductForm> {
   late final name = TextEditingController(text: widget.product?.name);
   late final sku = TextEditingController(text: widget.product?.sku);
-  late final barcode = TextEditingController(text: widget.product?.barcode ?? productCode(widget.barcode));
+  late final barcode = TextEditingController(text: widget.product?.barcode ?? productCode(widget.barcode ?? ''));
   late final category = TextEditingController(text: widget.product?.category ?? 'General');
   late final unit = TextEditingController(text: widget.product?.unit ?? 'pc');
   late final price = TextEditingController(text: widget.product == null ? '' : fmtQty(widget.product!.price));
   late final cost = TextEditingController(text: widget.product == null ? '' : fmtQty(widget.product!.cost));
   late final stock = TextEditingController();
   // For the opening stock of a new product; filled in from the scanned code when it carries them.
-  late final PackInfo _scanned = widget.product == null ? readPack(widget.barcode) : const PackInfo();
+  late final PackInfo _scanned = widget.product == null ? readPack(widget.barcode ?? '') : const PackInfo();
   late final batchNo = TextEditingController(text: _scanned.batch);
   late DateTime? expiry = _scanned.expiry;
   late bool _fromScan = !_scanned.isEmpty;
