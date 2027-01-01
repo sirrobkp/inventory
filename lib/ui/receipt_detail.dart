@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import '../data/app_state.dart';
 import '../data/models.dart';
 import 'icons.dart';
+import 'print_sheet.dart';
 import 'returns_ui.dart';
 import 'theme.dart';
 import 'widgets.dart';
@@ -29,7 +30,7 @@ class ReceiptDetail extends StatelessWidget {
       if (sale.lastError != null && !sale.uploaded) Padding(padding: const EdgeInsets.only(top: 6), child: Text('Last error: ${sale.lastError}', style: t(11, w: FontWeight.w600, c: K.danger))),
       const SizedBox(height: 16),
       Row(children: [
-        Expanded(child: LimeButton('Reprint', icon: Ic.printer, onTap: () async => toast(context, await s.printReceipt(sale)))),
+        Expanded(child: PrintButton(sale, label: 'Reprint')),
         const SizedBox(width: 10),
         Expanded(child: LimeButton('PDF', icon: Ic.pdf, outline: true, onTap: () => s.printer.sharePdf(context, sale, s.cfg))),
       ]),

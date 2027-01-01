@@ -43,6 +43,7 @@ class Shell extends StatelessWidget {
               ])
             : Stack(children: [
                 SafeArea(bottom: false, child: page),
+                if (MediaQuery.of(context).viewInsets.bottom == 0) // the tab bar must not cover fields while typing
                 Positioned(left: 14, right: 14, bottom: 16 + MediaQuery.of(context).padding.bottom, child: _BottomNav(active: s.tab, onChange: s.setTab)),
               ]),
       ),

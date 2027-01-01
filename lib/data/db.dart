@@ -11,7 +11,7 @@ class Db {
   static Future<Database> _open() async {
     return openDatabase(
       await path,
-      version: 7,
+      version: 8,
       onUpgrade: (d, oldV, newV) async {
         // Every step is safe to run twice (columns are only added when missing, tables use IF NOT EXISTS).
         if (oldV < 2) {
@@ -44,6 +44,7 @@ class Db {
         }
         // Version 6 new installs were created without the v6 tables, which left the app stuck on the launch screen.
         if (oldV < 7) await _v6(d);
+        if (oldV < 8) await _v8(d);
       },
       onConfigure: (d) async => d.execute('PRAGMA foreign_keys = ON'),
       onCreate: (d, v) async {
@@ -86,6 +87,7 @@ class Db {
         await _v3(d);
         await _v5(d);
         await _v6(d);
+        await _v8(d);
       },
     );
   }
@@ -122,6 +124,12 @@ class Db {
       purchase_id INTEGER NOT NULL REFERENCES purchases(id), product_id INTEGER, product_name TEXT,
       qty REAL, net REAL, vat REAL, gross REAL, note TEXT DEFAULT '', unpaid INTEGER DEFAULT 0)""");
     await d.execute('CREATE INDEX IF NOT EXISTS idx_pret_day ON purchase_returns(day)');
+  }
+
+  /// v8: stock counts.
+  static Future<void> _v8(DatabaseExecutor d) async {
+    await d.execute("CREATE TABLE IF NOT EXISTS stock_counts(id INTEGER PRIMARY KEY AUTOINCREMENT, scope TEXT, counted_by TEXT DEFAULT '', started_at TEXT NOT NULL, finished_at TEXT DEFAULT '', status TEXT DEFAULT 'open', value_diff REAL DEFAULT 0)");
+    await d.execute("CREATE TABLE IF NOT EXISTS stock_count_lines(count_id INTEGER NOT NULL REFERENCES stock_counts(id) ON DELETE CASCADE, product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE, counted REAL NOT NULL, expected REAL NOT NULL, cost REAL, reason TEXT DEFAULT '', first_at TEXT, counted_at TEXT, PRIMARY KEY(count_id, product_id))");
   }
 
   /// ALTER TABLE ADD COLUMN only when the column does not exist yet.

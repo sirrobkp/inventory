@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
+import '../data/scan.dart';
 import 'icons.dart';
 import 'theme.dart';
 
@@ -17,7 +18,8 @@ class ScannerScreen extends StatefulWidget {
 }
 
 class _ScannerScreenState extends State<ScannerScreen> {
-  final _ctl = MobileScannerController(detectionSpeed: DetectionSpeed.normal, detectionTimeoutMs: 200, facing: CameraFacing.back);
+  // All barcode types the library reads are enabled. The higher resolution is for the tiny square codes on medicines.
+  final _ctl = MobileScannerController(detectionSpeed: DetectionSpeed.normal, detectionTimeoutMs: 200, facing: CameraFacing.back, cameraResolution: const Size(1920, 1080));
   final _seen = <String, DateTime>{}; // when each code was last in front of the camera
   String _msg = 'Point the camera at a barcode';
   bool _busy = false;
@@ -32,25 +34,30 @@ class _ScannerScreenState extends State<ScannerScreen> {
     // A code counts once. It can be scanned again only after it has been out of view for 1.5 seconds.
     final now = DateTime.now();
     String? code;
+    var full = ''; // the whole code, which may also hold expiry and batch
     for (final barcode in cap.barcodes) {
-      final value = barcode.rawValue;
-      if (value == null || value.isEmpty) continue;
+      final raw = barcode.rawValue;
+      if (raw == null || raw.isEmpty) continue;
+      final value = productCode(raw); // a pack with both a square code and bars counts as one item
       final before = _seen[value];
       final isNew = before == null || now.difference(before).inMilliseconds > 1500;
       if (isNew && (_busy || code != null)) continue; // leave it for the next frame
       _seen[value] = now;
-      if (isNew) code = value;
+      if (isNew) {
+        code = value;
+        full = raw;
+      }
     }
     if (code == null) return;
     _busy = true;
-    final m = await widget.onCode(code);
+    final m = await widget.onCode(full);
     if (!mounted) return;
     if (widget.continuous) {
       setState(() => _msg = m ?? code!);
       _seen[code] = DateTime.now();
       _busy = false;
     } else {
-      Navigator.pop(context, code); // stays busy so a second code cannot close the page underneath
+      Navigator.pop(context, full); // stays busy so a second code cannot close the page underneath
     }
   }
 

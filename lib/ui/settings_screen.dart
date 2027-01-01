@@ -199,6 +199,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           Padding(
             padding: const EdgeInsets.only(top: 8),
             child: Glass(radius: 16, padding: const EdgeInsets.all(12), onTap: () async {
+              await s.printer.disconnect();
               await s.saveCfg({'printer_mac': p.macAdress, 'printer_name': p.name});
               if (mounted) toast(context, 'Printer set: ${p.name}');
             }, child: Row(children: [const Icon(Ic.printer, size: 18, color: K.lime), const SizedBox(width: 10), Expanded(child: Text(p.name, style: t(12))), Text(p.macAdress, style: mono(9, c: K.dim))])),

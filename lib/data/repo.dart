@@ -44,8 +44,12 @@ class Repo {
   }
 
   Future<Product?> findByCode(String code) async {
-    final r = await (await _d).query('products', where: 'active=1 AND (barcode=? OR sku=?)', whereArgs: [code, code], limit: 1);
-    return r.isEmpty ? null : Product.fromMap(r.first);
+    final d = await _d;
+    for (final c in codeVariants(code)) {
+      final r = await d.query('products', where: 'active=1 AND (barcode=? OR sku=?)', whereArgs: [c, c], limit: 1);
+      if (r.isNotEmpty) return Product.fromMap(r.first);
+    }
+    return null;
   }
 
   Future<void> saveProduct(Product p, {String batchNo = '', DateTime? expiry}) async {
@@ -787,10 +791,11 @@ class Repo {
   /// A scanned code -> product + quantity. Order: product barcode/SKU, extra/carton barcode, weighing-scale label.
   Future<ScanResult> resolveScan(String raw, ScaleConfig scale) async {
     final d = await _d;
-    final code = raw.trim();
-    final p = await findByCode(code);
+    final code = productCode(raw);
+    final p = await findByCode(raw);
     if (p != null) return ScanResult.found(p, 1);
-    final b = await d.query('product_barcodes', where: "barcode=? AND kind<>'plu'", whereArgs: [code], limit: 1);
+    final forms = codeVariants(raw);
+    final b = await d.query('product_barcodes', where: "barcode IN (${List.filled(forms.length, '?').join(',')}) AND kind<>'plu'", whereArgs: forms, limit: 1);
     if (b.isNotEmpty) {
       final prod = await _productById(d, b.first['product_id'] as int);
       if (prod != null) {

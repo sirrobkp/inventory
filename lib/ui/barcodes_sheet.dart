@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../data/scan.dart';
 import '../data/app_state.dart';
 import '../data/models.dart';
 import '../data/platform_info.dart';
@@ -79,7 +80,7 @@ class _BarcodesSheetState extends State<BarcodesSheet> {
             style: t(13, w: FontWeight.w500),
             decoration: dec(kind == 'plu' ? 'PLU (digits the scale prints)' : 'Barcode', suffix: hasCamera && kind == 'ean' ? IconButton(icon: const Icon(Ic.scan, size: 18, color: K.lime), onPressed: () async {
               final c = await Navigator.push<String>(context, MaterialPageRoute(builder: (_) => ScannerScreen(onCode: (c) async => null)));
-              if (c != null) setState(() => code.text = c);
+              if (c != null) setState(() => code.text = productCode(c));
             }) : null),
           ),
         ),

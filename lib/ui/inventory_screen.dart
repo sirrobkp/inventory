@@ -5,6 +5,7 @@ import '../data/app_state.dart';
 import '../data/models.dart';
 import '../data/tax.dart';
 import '../data/platform_info.dart';
+import '../data/scan.dart';
 import 'barcodes_sheet.dart';
 import 'labels_screen.dart';
 import 'responsive.dart';
@@ -42,7 +43,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
     if (p != null) {
       _openProduct(p);
     } else {
-      toast(context, 'No product with code $code - add it now');
+      toast(context, 'No product with code ${productCode(code)} - add it now');
       showSheet(context, ProductForm(barcode: code));
     }
   }
@@ -169,21 +170,34 @@ class ProductForm extends StatefulWidget {
 class _ProductFormState extends State<ProductForm> {
   late final name = TextEditingController(text: widget.product?.name);
   late final sku = TextEditingController(text: widget.product?.sku);
-  late final barcode = TextEditingController(text: widget.product?.barcode ?? widget.barcode);
+  late final barcode = TextEditingController(text: widget.product?.barcode ?? productCode(widget.barcode));
   late final category = TextEditingController(text: widget.product?.category ?? 'General');
   late final unit = TextEditingController(text: widget.product?.unit ?? 'pc');
   late final price = TextEditingController(text: widget.product == null ? '' : fmtQty(widget.product!.price));
   late final cost = TextEditingController(text: widget.product == null ? '' : fmtQty(widget.product!.cost));
   late final stock = TextEditingController();
-  final batchNo = TextEditingController();
-  DateTime? expiry; // for the opening stock of a new product
+  // For the opening stock of a new product; filled in from the scanned code when it carries them.
+  late final PackInfo _scanned = widget.product == null ? readPack(widget.barcode) : const PackInfo();
+  late final batchNo = TextEditingController(text: _scanned.batch);
+  late DateTime? expiry = _scanned.expiry;
+  late bool _fromScan = !_scanned.isEmpty;
   late final reorder = TextEditingController(text: fmtQty(widget.product?.reorderLevel ?? 5));
   late String tax = widget.product?.taxCode ?? 'A';
   bool get edit => widget.product != null;
 
   Future<void> _scan() async {
     final c = await Navigator.push<String>(context, MaterialPageRoute(builder: (_) => ScannerScreen(onCode: (c) async => null)));
-    if (c != null) setState(() => barcode.text = c);
+    if (c == null) return;
+    final pack = readPack(c);
+    setState(() {
+      barcode.text = productCode(c);
+      // never keep the previous pack's expiry after scanning a different one
+      if (!edit && (!pack.isEmpty || _fromScan)) {
+        expiry = pack.expiry;
+        batchNo.text = pack.batch;
+        _fromScan = !pack.isEmpty;
+      }
+    });
   }
 
   Future<void> _save() async {

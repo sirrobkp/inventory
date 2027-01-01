@@ -309,9 +309,12 @@ Future<T?> _bottomSheet<T>(BuildContext context, Widget child) => showModalBotto
       barrierColor: const Color(0xB3000000),
       backgroundColor: K.sheet,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(30))),
-      builder: (_) => Padding(
-        padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
-        child: SafeArea(child: SingleChildScrollView(padding: const EdgeInsets.fromLTRB(20, 22, 20, 20), child: child)),
+      // The keyboard height must come from the sheet's own context: the page behind it always reports zero.
+      builder: (sheet) => Padding(
+        padding: EdgeInsets.only(bottom: MediaQuery.of(sheet).viewInsets.bottom),
+        child: SafeArea(
+          child: SingleChildScrollView(keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag, padding: const EdgeInsets.fromLTRB(20, 22, 20, 20), child: child),
+        ),
       ),
     );
 

@@ -15,6 +15,7 @@ import 'scanner_listener.dart';
 import 'scanner_screen.dart';
 import 'icons.dart';
 import 'theme.dart';
+import 'print_sheet.dart';
 import 'widgets.dart';
 
 class PosScreen extends StatelessWidget {
@@ -355,12 +356,15 @@ class _SuccessSheetState extends State<_SuccessSheet> {
       ],
       const SizedBox(height: 18),
       Row(children: [
-        Expanded(child: LimeButton('Print', icon: Ic.printer, onTap: () async => toast(context, await s.printReceipt(widget.sale)))),
+        Expanded(child: PrintButton(widget.sale)),
         const SizedBox(width: 10),
         Expanded(child: LimeButton('PDF / Share', icon: Ic.pdf, outline: true, onTap: () => s.printer.sharePdf(context, widget.sale, s.cfg))),
       ]),
       const SizedBox(height: 8),
-      GestureDetector(onTap: () => s.printer.printPdf(widget.sale, s.cfg), child: Padding(padding: const EdgeInsets.all(6), child: Text('Print via system / Wi-Fi printer', style: t(11, c: K.lime)))),
+      GestureDetector(
+        onTap: () => isDesktop ? s.printer.printPdf(widget.sale, s.cfg) : showSheet(context, PrinterSheet(widget.sale)),
+        child: Padding(padding: const EdgeInsets.all(6), child: Text(isDesktop ? 'Print via system / Wi-Fi printer' : 'Change printer / paper size', style: t(11, c: K.lime))),
+      ),
       const SizedBox(height: 4),
       GestureDetector(
         onTap: () => Navigator.pop(context),

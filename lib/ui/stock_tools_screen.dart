@@ -11,6 +11,7 @@ import 'pricelists_screen.dart';
 import 'promotions_screen.dart';
 import 'receive_screen.dart';
 import 'responsive.dart';
+import 'stock_count_screen.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
@@ -21,6 +22,7 @@ class StockToolsScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final s = context.watch<AppState>();
     final items = <(IconData, String, String, Widget?, String?)>[
+      (Ic.clipboardCheck, 'Stock count', 'Count by scanning, review the differences, then update stock', const StockCountsScreen(), null),
       (Ic.upload, 'Import products', 'Load your catalogue from an Excel or CSV file', const ImportScreen(), null),
       (Ic.packagePlus, 'Receive stock by scanning', 'Scan each item or carton: known items add stock, unknown ones are created', const ReceiveScreen(), null),
       (Ic.printer, 'Print barcode labels', 'A4 sheets or label rolls; shop codes for items without a barcode', const LabelsScreen(), null),

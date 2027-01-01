@@ -151,6 +151,8 @@ List<RLine> buildReceipt(Sale s, Map<String, String> c, int w) {
 }
 
 class PrinterService {
+  static const sent = 'Receipt sent to printer';
+
   Future<bool> _perms() async {
     if (!Platform.isAndroid) return true; // iOS shows the Bluetooth prompt itself
     final r = await [Permission.bluetoothConnect, Permission.bluetoothScan].request();
@@ -166,7 +168,21 @@ class PrinterService {
   Future<bool> _ensure(String mac) async {
     if (mac.isEmpty || !await _perms()) return false;
     if (await PrintBluetoothThermal.connectionStatus) return true;
-    return PrintBluetoothThermal.connect(macPrinterAddress: mac);
+    var ok = await PrintBluetoothThermal.connect(macPrinterAddress: mac);
+    if (!ok && Platform.isIOS) {
+      // iOS may need to see the printer in a scan again before it can connect (e.g. after an app restart).
+      await PrintBluetoothThermal.pairedBluetooths;
+      ok = await PrintBluetoothThermal.connect(macPrinterAddress: mac);
+    }
+    return ok;
+  }
+
+  /// Drops the current connection, so that the next print goes to the printer that is selected now.
+  Future<void> disconnect() async {
+    if (isDesktop) return;
+    try {
+      await PrintBluetoothThermal.disconnect;
+    } catch (_) {}
   }
 
   int _cols(Map<String, String> c) => c['paper'] == '80' ? 48 : 32;
@@ -181,8 +197,14 @@ class PrinterService {
     final mac = c['printer_mac'] ?? '';
     if (mac.isEmpty) return 'No printer selected - choose one in Settings, or use PDF/Share.';
     if (!await _ensure(mac)) return 'Could not connect to printer. Is it on and paired?';
-    final ok = await PrintBluetoothThermal.writeBytes(await _escpos(s, c));
-    return ok ? 'Receipt sent to printer' : 'Printer rejected the data';
+    final data = await _escpos(s, c);
+    var ok = await PrintBluetoothThermal.writeBytes(data);
+    if (!ok) {
+      // a printer that was switched off and on again leaves a dead connection behind: reconnect once
+      await disconnect();
+      if (await _ensure(mac)) ok = await PrintBluetoothThermal.writeBytes(data);
+    }
+    return ok ? sent : 'Printer rejected the data';
   }
 
   Future<List<int>> _escpos(Sale s, Map<String, String> c) async {

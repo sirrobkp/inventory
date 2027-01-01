@@ -6,6 +6,7 @@ import '../services/beep.dart';
 import '../data/app_state.dart';
 import '../data/models.dart';
 import '../data/platform_info.dart';
+import '../data/scan.dart';
 import '../data/tax.dart';
 import 'icons.dart';
 import 'scanner_listener.dart';
@@ -33,9 +34,9 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
 
   String _key(RecvLine l) => '${l.product.id}|${l.batchNo}|${l.expiry == null ? '' : DateFormat('yyyyMMdd').format(l.expiry!)}';
 
-  void _addLine(Product p, double qty) {
-    final b = batch.text.trim();
-    final probe = RecvLine(p, qty, p.cost, batchNo: b, expiry: expiry);
+  /// Expiry and batch read from the pack's own code win over the "next scans" boxes above.
+  void _addLine(Product p, double qty, PackInfo pack) {
+    final probe = RecvLine(p, qty, p.cost, batchNo: pack.isEmpty ? batch.text.trim() : pack.batch, expiry: pack.isEmpty ? expiry : pack.expiry);
     final i = lines.indexWhere((l) => _key(l) == _key(probe));
     setState(() {
       if (i >= 0) {
@@ -51,21 +52,22 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
     final s = context.read<AppState>();
     final r = await s.scanCode(code);
     if (r.error == null) {
-      _addLine(r.product!, r.qty);
+      final pack = readPack(code);
+      _addLine(r.product!, r.qty, pack);
       if (!allowCreate) Beep.play(); // camera scan
-      return '${r.product!.name}  +${fmtQty(r.qty)}${r.note.isEmpty ? '' : ' (${r.note})'}';
+      return '${r.product!.name}  +${fmtQty(r.qty)}${r.note.isEmpty ? '' : ' (${r.note})'}${pack.expiry == null ? '' : '  exp ${DateFormat('d MMM yyyy').format(pack.expiry!)}'}';
     }
     if (r.error!.startsWith('Unknown')) {
       if (!allowCreate) {
-        if (!_unknown.contains(code)) _unknown.add(code);
-        return 'New code $code - will ask you to create it after scanning';
+        if (!_unknown.any((u) => productCode(u) == productCode(code))) _unknown.add(code);
+        return 'New code ${productCode(code)} - will ask you to create it after scanning';
       }
       final p = await showSheet<Product>(context, QuickProductSheet(code: code));
       if (p != null) {
-        _addLine(p, 1);
+        _addLine(p, 1, readPack(code));
         return 'Created ${p.name}';
       }
-      return 'Skipped $code';
+      return 'Skipped ${productCode(code)}';
     }
     return r.error!;
   }
@@ -85,7 +87,7 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
     while (_unknown.isNotEmpty && mounted) {
       final code = _unknown.removeAt(0);
       final p = await showSheet<Product>(context, QuickProductSheet(code: code));
-      if (p != null) _addLine(p, 1);
+      if (p != null) _addLine(p, 1, readPack(code));
     }
   }
 
@@ -258,7 +260,7 @@ class _QuickProductSheetState extends State<QuickProductSheet> {
   @override
   Widget build(BuildContext context) => Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text('New product', style: t(18, w: FontWeight.w800)),
-        Text('Barcode ${widget.code} is not in your catalogue yet.', style: t(11, w: FontWeight.w500, c: K.muted)),
+        Text('Barcode ${productCode(widget.code)} is not in your catalogue yet.', style: t(11, w: FontWeight.w500, c: K.muted)),
         const SizedBox(height: 14),
         TextField(controller: name, autofocus: true, style: t(13, w: FontWeight.w500), decoration: dec('Product name')),
         const SizedBox(height: 10),
@@ -286,7 +288,7 @@ class _QuickProductSheetState extends State<QuickProductSheet> {
               setState(() => busy = true);
               final s = context.read<AppState>();
               try {
-                await s.saveProduct(Product(name: name.text.trim(), sku: 'SKU-${DateTime.now().millisecondsSinceEpoch % 100000000}', barcode: widget.code, category: category.text.trim().isEmpty ? 'General' : category.text.trim(), unit: unit.text.trim().isEmpty ? 'pc' : unit.text.trim(), price: pr, cost: double.tryParse(cost.text.replaceAll(',', '')) ?? 0, taxCode: tax));
+                await s.saveProduct(Product(name: name.text.trim(), sku: 'SKU-${DateTime.now().millisecondsSinceEpoch % 100000000}', barcode: productCode(widget.code), category: category.text.trim().isEmpty ? 'General' : category.text.trim(), unit: unit.text.trim().isEmpty ? 'pc' : unit.text.trim(), price: pr, cost: double.tryParse(cost.text.replaceAll(',', '')) ?? 0, taxCode: tax));
                 final p = await s.repo.findByCode(widget.code);
                 if (context.mounted) Navigator.pop(context, p);
               } catch (e) {

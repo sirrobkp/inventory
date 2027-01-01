@@ -34,9 +34,9 @@ service cloud.firestore {
   // Parents first. Deleted in reverse order, inserted in this order.
   static const _tables = [
     'settings', 'products', 'price_lists', 'product_barcodes', 'batches', 'promotions', 'product_prices', 'employees', 'sales', 'purchases', 'assets', 'expenses', 'z_reports', 'equity_ledger',
-    'stock_movements', 'sale_items', 'sale_vat', 'payroll', 'sale_returns', 'sale_return_items', 'return_vat', 'purchase_returns',
+    'stock_movements', 'sale_items', 'sale_vat', 'payroll', 'sale_returns', 'sale_return_items', 'return_vat', 'purchase_returns', 'stock_counts', 'stock_count_lines',
   ];
-  static const _optional = {'price_lists', 'product_barcodes', 'batches', 'promotions', 'product_prices'}; // added in later versions
+  static const _optional = {'price_lists', 'product_barcodes', 'batches', 'promotions', 'product_prices', 'stock_counts', 'stock_count_lines'}; // added in later versions
   static const _chunk = 250000; // characters per Firestore document (limit is ~1 MiB)
 
   void forgetLogin() {
