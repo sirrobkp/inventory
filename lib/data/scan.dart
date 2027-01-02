@@ -10,8 +10,8 @@ bool _validGtin(String s) {
 }
 
 /// The camera sometimes "reads" a code that is not there: part of a long barcode, or printing and stripes that happen to
-/// look like one. A real barcode is read the same way again and again, a misread rarely is, so a code is only accepted
-/// after several identical readings. [format] is the camera library's name for the barcode type.
+/// look like one. A code that is already saved in the shop is accepted at once. An unfamiliar one must be read the same
+/// way more than once, because a real barcode repeats and a misread rarely does. [format] is the camera library's name for the barcode type.
 class ScanConfirm {
   /// Readings further apart than this do not add up.
   static const window = Duration(milliseconds: 900);
@@ -31,14 +31,12 @@ class ScanConfirm {
   }
 
   static int readingsNeeded(String format) {
-    if (_weak.contains(format)) return 4;
-    // square codes correct their own errors
-    if (const ['qrCode', 'dataMatrix', 'pdf417', 'aztec'].contains(format)) return 2;
-    return 3;
+    return _weak.contains(format) ? 3 : 2;
   }
 
-  /// Call for every reading. True once the code has been read often enough to be trusted.
-  bool accept(String raw, String format, DateTime now) {
+  /// Call for every reading. True once the code can be trusted: at once when [known], else after repeated readings.
+  bool accept(String raw, String format, DateTime now, {bool known = false}) {
+    if (known) return true; // a misread will not happen to match a code saved in the shop
     if (!plausible(raw, format)) return false;
     _hits.removeWhere((_, v) => now.difference(v.$2) > window);
     final n = (_hits[raw]?.$1 ?? 0) + 1;

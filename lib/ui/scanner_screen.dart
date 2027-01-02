@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
+import '../data/db.dart';
 import '../data/scan.dart';
 import 'icons.dart';
 import 'theme.dart';
@@ -22,8 +23,21 @@ class _ScannerScreenState extends State<ScannerScreen> {
   final _ctl = MobileScannerController(detectionSpeed: DetectionSpeed.normal, detectionTimeoutMs: 100, facing: CameraFacing.back, cameraResolution: const Size(1920, 1080));
   final _seen = <String, DateTime>{}; // when each code was last in front of the camera
   final _confirm = ScanConfirm(); // throws away misreads
+  var _known = <String>{}; // barcodes saved in the shop: these need no second reading
   String _msg = 'Point the camera at a barcode';
   bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadKnown();
+  }
+
+  Future<void> _loadKnown() async {
+    final db = await Db.instance;
+    final rows = await db.rawQuery("SELECT barcode FROM products WHERE active=1 AND barcode<>'' UNION SELECT barcode FROM product_barcodes");
+    _known = {for (final r in rows) '${r['barcode']}'};
+  }
 
   @override
   void dispose() {
@@ -42,7 +56,7 @@ class _ScannerScreenState extends State<ScannerScreen> {
       final value = productCode(raw); // a pack with both a square code and bars counts as one item
       final before = _seen[value];
       final isNew = before == null || now.difference(before).inMilliseconds > 1500;
-      if (isNew && !_confirm.accept(raw, barcode.format.name, now)) continue; // not sure of it yet
+      if (isNew && !_confirm.accept(raw, barcode.format.name, now, known: codeVariants(raw).any(_known.contains))) continue; // not sure of it yet
       if (isNew && (_busy || code != null)) continue; // leave it for the next frame
       _seen[value] = now;
       if (isNew) {
