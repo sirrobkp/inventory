@@ -9,6 +9,8 @@ import '../data/platform_info.dart';
 import '../data/scan.dart';
 import '../data/tax.dart';
 import 'icons.dart';
+import 'quantity_entry.dart';
+import 'responsive.dart';
 import 'scanner_listener.dart';
 import 'scanner_screen.dart';
 import 'theme.dart';
@@ -72,6 +74,27 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
     return r.error!;
   }
 
+  /// Products picked from the list (crates of soda, loose goods...).
+  Future<void> _pickWithoutBarcode() async {
+    await Navigator.push(
+      context,
+      pageRoute(PickItemScreen(
+        title: 'Receive without barcode',
+        note: () {
+          final totals = <int, double>{};
+          for (final l in lines) {
+            totals[l.product.id!] = (totals[l.product.id!] ?? 0) + l.qty;
+          }
+          return {for (final e in totals.entries) e.key: '+${fmtQty(e.value)}'};
+        },
+        onPick: (p) async {
+          final r = await showSheet<(double, bool)>(context, QtySheet(product: p, pack: savedPack(context.read<AppState>(), p), current: null));
+          if (r != null && r.$1 > 0 && mounted) _addLine(p, r.$1, const PackInfo());
+        },
+      )),
+    );
+  }
+
   Future<void> _submitTyped(String v) async {
     final code = v.trim();
     if (code.isEmpty) return;
@@ -127,6 +150,8 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
             ),
             if (hasCamera) ...[const SizedBox(width: 8), IconBtn(Ic.scan, filled: true, size: 50, onTap: _camera)],
           ]),
+          const SizedBox(height: 10),
+          LimeButton('Items without barcode', icon: Ic.box, outline: true, onTap: _pickWithoutBarcode),
           const SizedBox(height: 12),
           Row(children: [
             Expanded(child: TextField(controller: batch, style: t(13, w: FontWeight.w500), decoration: dec('Batch no. (next scans)'))),

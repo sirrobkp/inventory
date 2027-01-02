@@ -19,8 +19,9 @@ class ScannerScreen extends StatefulWidget {
 
 class _ScannerScreenState extends State<ScannerScreen> {
   // All barcode types the library reads are enabled. The higher resolution is for the tiny square codes on medicines.
-  final _ctl = MobileScannerController(detectionSpeed: DetectionSpeed.normal, detectionTimeoutMs: 200, facing: CameraFacing.back, cameraResolution: const Size(1920, 1080));
+  final _ctl = MobileScannerController(detectionSpeed: DetectionSpeed.normal, detectionTimeoutMs: 100, facing: CameraFacing.back, cameraResolution: const Size(1920, 1080));
   final _seen = <String, DateTime>{}; // when each code was last in front of the camera
+  final _confirm = ScanConfirm(); // throws away misreads
   String _msg = 'Point the camera at a barcode';
   bool _busy = false;
 
@@ -41,6 +42,7 @@ class _ScannerScreenState extends State<ScannerScreen> {
       final value = productCode(raw); // a pack with both a square code and bars counts as one item
       final before = _seen[value];
       final isNew = before == null || now.difference(before).inMilliseconds > 1500;
+      if (isNew && !_confirm.accept(raw, barcode.format.name, now)) continue; // not sure of it yet
       if (isNew && (_busy || code != null)) continue; // leave it for the next frame
       _seen[value] = now;
       if (isNew) {

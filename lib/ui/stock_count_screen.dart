@@ -11,22 +11,13 @@ import '../data/stock_count.dart';
 import '../data/tax.dart';
 import '../services/beep.dart';
 import 'icons.dart';
+import 'quantity_entry.dart';
 import 'responsive.dart';
 import 'scanner_listener.dart';
 import 'scanner_screen.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
-/// Digits a person would type for a quantity. Longer input is a barcode that landed in a quantity box.
-double? _qty(String s) {
-  final v = s.trim().replaceAll(',', '.');
-  if (v.isEmpty) return 0;
-  if (v.length > 7) return null;
-  final n = double.tryParse(v);
-  return n == null || n < 0 ? null : n;
-}
-
-const _number = TextInputType.numberWithOptions(decimal: true);
 String _signed(double v) => '${v > 0 ? '+' : ''}${fmtQty(v)}';
 String _signedMoney(double v) => '${v > 0 ? '+' : v < 0 ? '-' : ''}${money(v.abs())}';
 
@@ -205,7 +196,7 @@ class _CountScreenState extends State<CountScreen> {
   Future<void> _ask(Product p, {double pack = 1}) async {
     final before = await _totalOf(p.id!);
     if (!mounted) return;
-    final r = await showSheet<(double, bool)>(context, _QtySheet(product: p, pack: pack, current: before));
+    final r = await showSheet<(double, bool)>(context, QtySheet(product: p, pack: pack > 1 ? pack : savedPack(context.read<AppState>(), p), current: before));
     if (r != null) await _add(p, r.$1, replace: r.$2);
   }
 
@@ -324,6 +315,19 @@ class _CountScreenState extends State<CountScreen> {
                 await _ask(p);
               }, child: Text(p.name, style: t(12))),
             ),
+          const SizedBox(height: 10),
+          LimeButton('Items without barcode', icon: Ic.box, outline: true, onTap: () {
+            final scope = widget.count.scope;
+            Navigator.push(
+              context,
+              pageRoute(PickItemScreen(
+                title: 'Count without barcode',
+                scope: scope == allProducts ? null : scope,
+                note: () => {for (final l in lines) l.productId: '${fmtQty(l.counted)} ${l.unit}'},
+                onPick: _ask,
+              )),
+            );
+          }),
           const SizedBox(height: 14),
           if (_last.isNotEmpty)
             Row(children: [
@@ -379,67 +383,6 @@ class _CountScreenState extends State<CountScreen> {
   }
 }
 
-/// Quantity entry: boxes x pieces per box, plus loose pieces. Returns (quantity, replace the total).
-class _QtySheet extends StatefulWidget {
-  const _QtySheet({required this.product, required this.pack, required this.current});
-  final Product product;
-  final double pack;
-  final double? current;
-  @override
-  State<_QtySheet> createState() => _QtySheetState();
-}
-
-class _QtySheetState extends State<_QtySheet> {
-  final boxes = TextEditingController(), loose = TextEditingController();
-  late final per = TextEditingController(text: widget.pack > 1 ? fmtQty(widget.pack) : '');
-  late bool showBoxes = widget.pack > 1;
-
-  double? get total {
-    final b = showBoxes ? _qty(boxes.text) : 0.0, n = showBoxes ? _qty(per.text) : 0.0, l = _qty(loose.text);
-    if (b == null || n == null || l == null) return null;
-    if ((showBoxes ? boxes.text.trim() : '').isEmpty && loose.text.trim().isEmpty) return null;
-    if (b > 0 && n <= 0) return null;
-    return b * n + l;
-  }
-
-  void _done(bool replace) {
-    final q = total;
-    if (q == null) return toast(context, 'Enter a quantity');
-    Navigator.pop(context, (q, replace));
-  }
-
-  Widget _field(TextEditingController c, String label, {bool focus = false}) =>
-      TextField(controller: c, autofocus: focus, keyboardType: _number, onChanged: (_) => setState(() {}), style: t(16, w: FontWeight.w800), decoration: dec(label));
-
-  @override
-  Widget build(BuildContext context) {
-    final cur = widget.current, q = total;
-    return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Text(widget.product.name, style: t(18, w: FontWeight.w800)),
-      if (cur != null) Padding(padding: const EdgeInsets.only(top: 4), child: Text('Already counted: ${fmtQty(cur)} ${widget.product.unit}', style: t(12, w: FontWeight.w600, c: K.amber))),
-      const SizedBox(height: 14),
-      if (showBoxes) ...[
-        Row(children: [Expanded(child: _field(boxes, 'Boxes', focus: true)), const SizedBox(width: 10), Expanded(child: _field(per, 'Pieces per box'))]),
-        const SizedBox(height: 10),
-        _field(loose, 'Loose pieces'),
-      ] else ...[
-        _field(loose, 'Quantity (${widget.product.unit})', focus: true),
-        GestureDetector(onTap: () => setState(() => showBoxes = true), child: Padding(padding: const EdgeInsets.all(8), child: Text('Count in boxes', style: t(12, c: K.lime)))),
-      ],
-      const SizedBox(height: 10),
-      if (q != null) Text('= ${fmtQty(q)} ${widget.product.unit}', style: t(14, w: FontWeight.w800, c: K.lime)),
-      const SizedBox(height: 12),
-      if (cur == null)
-        LimeButton('Save', icon: Ic.check, onTap: () => _done(true))
-      else ...[
-        LimeButton('Add to the ${fmtQty(cur)}', icon: Ic.plus, onTap: () => _done(false)),
-        const SizedBox(height: 8),
-        LimeButton('Replace the ${fmtQty(cur)}', icon: Ic.refresh, outline: true, onTap: () => _done(true)),
-      ],
-    ]);
-  }
-}
-
 /// Link an unknown barcode (usually a carton's) to a product, once. Returns the product.
 class _LinkCodeSheet extends StatefulWidget {
   const _LinkCodeSheet(this.code);
@@ -469,10 +412,10 @@ class _LinkCodeSheetState extends State<_LinkCodeSheet> {
       ] else ...[
         Text(chosen!.name, style: t(14, w: FontWeight.w800)),
         const SizedBox(height: 10),
-        TextField(controller: per, autofocus: true, keyboardType: _number, style: t(16, w: FontWeight.w800), decoration: dec('Pieces in one scan of this code')),
+        TextField(controller: per, autofocus: true, keyboardType: numberKeys, style: t(16, w: FontWeight.w800), decoration: dec('Pieces in one scan of this code')),
         const SizedBox(height: 12),
         LimeButton('Save barcode', icon: Ic.check, onTap: () async {
-          final n = _qty(per.text);
+          final n = typedQty(per.text);
           if (n == null || n <= 0) return toast(context, 'Enter the number of pieces');
           try {
             await s.repo.addBarcode(chosen!.id!, widget.code, packQty: n, label: n > 1 ? 'Carton' : '');
@@ -521,7 +464,7 @@ class _CountReviewScreenState extends State<CountReviewScreen> {
   }
 
   Future<void> _recount(Product p, double? current) async {
-    final r = await showSheet<(double, bool)>(context, _QtySheet(product: p, pack: 1, current: current));
+    final r = await showSheet<(double, bool)>(context, QtySheet(product: p, pack: savedPack(context.read<AppState>(), p), current: current));
     if (r == null) return;
     try {
       await addCount(await Db.instance, id, p.id!, r.$1, replace: r.$2);

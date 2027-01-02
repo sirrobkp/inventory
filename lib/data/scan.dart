@@ -9,6 +9,44 @@ bool _validGtin(String s) {
   return (10 - sum % 10) % 10 == s.codeUnitAt(s.length - 1) - 48;
 }
 
+/// The camera sometimes "reads" a code that is not there: part of a long barcode, or printing and stripes that happen to
+/// look like one. A real barcode is read the same way again and again, a misread rarely is, so a code is only accepted
+/// after several identical readings. [format] is the camera library's name for the barcode type.
+class ScanConfirm {
+  /// Readings further apart than this do not add up.
+  static const window = Duration(milliseconds: 900);
+  final _hits = <String, (int, DateTime)>{};
+
+  /// Barcode types with no check of their own, which misread the most.
+  static const _weak = {'itf', 'codabar', 'code39', 'code93'};
+
+  static bool plausible(String raw, String format) {
+    final s = raw.trim();
+    // too short to be a product code: usually a fragment
+    if (_weak.contains(format) && s.length < 6) return false;
+    // carton codes (ITF-14) carry a check digit
+    if (format == 'itf' && s.length == 14 && !_validGtin(s)) return false;
+    if ((format == 'ean13' || format == 'ean8' || format == 'upcA') && RegExp(r'^\d+$').hasMatch(s) && !_validGtin(s)) return false;
+    return true;
+  }
+
+  static int readingsNeeded(String format) {
+    if (_weak.contains(format)) return 4;
+    // square codes correct their own errors
+    if (const ['qrCode', 'dataMatrix', 'pdf417', 'aztec'].contains(format)) return 2;
+    return 3;
+  }
+
+  /// Call for every reading. True once the code has been read often enough to be trusted.
+  bool accept(String raw, String format, DateTime now) {
+    if (!plausible(raw, format)) return false;
+    _hits.removeWhere((_, v) => now.difference(v.$2) > window);
+    final n = (_hits[raw]?.$1 ?? 0) + 1;
+    _hits[raw] = (n, now);
+    return n >= readingsNeeded(format);
+  }
+}
+
 /// The product number inside a scanned code. Medicine packs often carry a GS1 code (DataMatrix or GS1-128) holding
 /// product number + expiry + batch + serial; only the product number (GTIN) identifies the product.
 /// Anything else is returned unchanged.
